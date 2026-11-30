@@ -940,8 +940,9 @@ const reconcilePlanQuartier = async (lieux: Lieu[]): Promise<{ lieux: Lieu[]; ch
 const useAuditStore = create<AppState>((set, get) => {
     /**
      * Écrit une modification sur UNE station : clone, applique updateFn,
-     * persiste en base puis synchronise le store — dans ce seul geste, pour
-     * que Dexie et Zustand ne divergent jamais. Deux façons de désigner la
+     * l'affiche immédiatement puis la persiste via la file d'écriture
+     * (cf. _enqueue) — en cas d'échec, l'écran revient au contenu enregistré :
+     * Dexie et Zustand ne divergent jamais durablement. Deux façons de désigner la
      * station, avec un comportement d'absence volontairement différent :
      *  - `mode: 'selected'` (terrain) : si aucune station n'est sélectionnée,
      *    ou si elle est introuvable, ne fait RIEN (silencieux) — état
@@ -959,6 +960,53 @@ const useAuditStore = create<AppState>((set, get) => {
             console.warn("Journal d'observations non mis à jour :", error);
         }
     };
+
+    // -----------------------------------------------------------------
+    // File d'écriture (B1) — une seule écriture Dexie à la fois.
+    // -----------------------------------------------------------------
+    // Auparavant, chaque modification partait d'un instantané de TOUT le
+    // tableau lieux pris au début de l'appel, puis le réécrivait après
+    // l'écriture en base : deux saisies rapprochées (deux statuts, statut +
+    // commentaire, photo + statut, ou un changement de station pendant une
+    // écriture) se neutralisaient — la seconde réécrivait l'état d'avant la
+    // première, en mémoire puis en base à l'écriture suivante.
+    // Désormais :
+    //   1. la modification s'applique IMMÉDIATEMENT à l'état le plus récent,
+    //      pour la seule station visée (aucun autre lieu réécrit) — l'écran
+    //      ne revient jamais à une valeur dépassée pendant la frappe ;
+    //   2. l'écriture en base passe par une file unique et écrit l'état le
+    //      plus récent de la station au moment où elle s'exécute ;
+    //   3. en cas d'échec, la station revient à son contenu réellement
+    //      enregistré (écran = base), l'agent est prévenu et la promesse
+    //      rejette — jamais une modification affichée que la base n'a pas.
+    // Les opérations sur tout le réseau (import, restauration, resets,
+    // consolidation) s'exécutent en exclusivité dans cette même file.
+    let writeChain: Promise<unknown> = Promise.resolve();
+    let exclusiveDepth = 0;
+    const lastPersisted = new Map<string, Lieu>();
+    // Révision par station : une écriture échouée annule aussi les
+    // modifications de la même station saisies avant son échec (l'écran est
+    // revenu au contenu enregistré) — elles ne sont ni écrites ni journalisées.
+    const revisions = new Map<string, number>();
+    const discardedUpTo = new Map<string, number>();
+
+    const _enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+        // Appel imbriqué depuis une opération exclusive déjà en cours : la
+        // file attend justement cette opération — exécution directe.
+        if (exclusiveDepth > 0) return task();
+        const run = writeChain.then(task, task);
+        writeChain = run.catch(() => undefined);
+        return run;
+    };
+
+    const _exclusive = <T>(task: () => Promise<T>): Promise<T> => _enqueue(async () => {
+        exclusiveDepth++;
+        try { return await task(); } finally { exclusiveDepth--; }
+    });
+
+    /** Remplace UNE station dans l'état le plus récent (jamais un instantané). */
+    const _replaceLieuInState = (lieu: Lieu) =>
+        set(state => ({ lieux: state.lieux.map(l => l.id === lieu.id ? lieu : l) }));
 
     const _updateLieuById = async (
         target: { mode: 'selected' } | { mode: 'byId'; id: string },
@@ -978,43 +1026,50 @@ const useAuditStore = create<AppState>((set, get) => {
         }
 
         // Deep clone to avoid direct state mutation
-        const clonedLieu = JSON.parse(JSON.stringify(lieuToUpdate));
-
+        const clonedLieu: Lieu = JSON.parse(JSON.stringify(lieuToUpdate));
         updateFn(clonedLieu);
+        const revision = (revisions.get(id) ?? 0) + 1;
+        revisions.set(id, revision);
+        _replaceLieuInState(clonedLieu);
 
-        try {
-            await db.lieux.put(clonedLieu);
-        } catch (error) {
-            // Écriture IndexedDB échouée (ex. quota de stockage dépassé) : on ne
-            // met JAMAIS à jour l'état local dans ce cas, sinon l'écran afficherait
-            // une modification que la base n'a pas réellement enregistrée — un
-            // agent terrain croirait avoir sauvegardé une observation qui serait
-            // perdue au rechargement suivant.
-            console.error("Échec de l'enregistrement en base :", error);
-            toast.error("Échec de l'enregistrement — vérifiez l'espace de stockage disponible. Votre dernière modification n'a pas été sauvegardée, réessayez.", { duration: 8000 });
-            // Best-effort : journalise l'échec pour le diagnostic ultérieur (ex.
-            // « le stockage a commencé à saturer à partir de telle date »). Ne
-            // doit jamais faire échouer CE bloc catch lui-même si l'écriture du
-            // journal échoue à son tour (logEvent avale déjà ses propres erreurs).
-            await logEvent({
-                type: 'PERSISTENCE_ERROR', entityType: 'lieu', entityId: id, entityLabel: lieuToUpdate.name,
-                summary: `Échec d'enregistrement — ${lieuToUpdate.name}`,
-                metadata: { message: error instanceof Error ? error.message : String(error) },
-            });
-            // On relance l'erreur (en plus du toast déjà affiché ci-dessus) :
-            // plusieurs appelants (les resets DAT/ECA/P+R/Signalétique/Pictos,
-            // via createResetHandler → showPromiseToast) attendent cette promesse
-            // pour savoir si l'opération a réussi. Sans ce throw, l'échec serait
-            // avalé et resolve() silencieusement — showPromiseToast afficherait
-            // alors un second toast « Réinitialisation terminée », contradictoire
-            // avec l'échec réel qui venait d'être signalé.
-            throw error;
-        }
-
-        const updatedLieux = lieux.map(l => l.id === id ? clonedLieu : l);
-        set({ lieux: updatedLieux });
-        await _recordChanges([lieuToUpdate], [clonedLieu]);
-        return clonedLieu;
+        return _enqueue(async () => {
+            if ((discardedUpTo.get(id) ?? 0) >= revision) {
+                throw new Error("Modification non enregistrée : l'enregistrement précédent de cette station a échoué.");
+            }
+            // État le plus récent de la station : inclut les modifications
+            // saisies depuis (elles sont donc toutes écrites, dans l'ordre).
+            const latest = get().lieux.find(l => l.id === id);
+            if (!latest) return clonedLieu; // station retirée entre-temps (import, reset)
+            if (lastPersisted.get(id) !== latest) {
+                try {
+                    await db.lieux.put(latest);
+                    lastPersisted.set(id, latest);
+                } catch (error) {
+                    // Écriture IndexedDB échouée (ex. quota de stockage dépassé) :
+                    // l'écran revient au contenu réellement enregistré — un agent
+                    // terrain ne doit jamais croire sauvegardée une observation
+                    // qui serait perdue au rechargement suivant.
+                    console.error("Échec de l'enregistrement en base :", error);
+                    let persisted: Lieu | undefined;
+                    try { persisted = await db.lieux.get(id); } catch { /* lecture impossible */ }
+                    discardedUpTo.set(id, revisions.get(id) ?? revision);
+                    _replaceLieuInState(persisted ?? lieuToUpdate);
+                    if (persisted) lastPersisted.set(id, persisted);
+                    toast.error("Échec de l'enregistrement — vérifiez l'espace de stockage disponible. Votre dernière modification n'a pas été sauvegardée, réessayez.", { duration: 8000 });
+                    // Best-effort : journalise l'échec pour le diagnostic ultérieur.
+                    await logEvent({
+                        type: 'PERSISTENCE_ERROR', entityType: 'lieu', entityId: id, entityLabel: lieuToUpdate.name,
+                        summary: `Échec d'enregistrement — ${lieuToUpdate.name}`,
+                        metadata: { message: error instanceof Error ? error.message : String(error) },
+                    });
+                    // Relancée : les resets construits sur _updateLieu (via
+                    // showPromiseToast) ne doivent jamais afficher un faux succès.
+                    throw error;
+                }
+            }
+            await _recordChanges([lieuToUpdate], [clonedLieu]);
+            return clonedLieu;
+        });
     };
 
     /** Terrain : opère toujours sur la station actuellement sélectionnée. */
@@ -1983,7 +2038,7 @@ const useAuditStore = create<AppState>((set, get) => {
         });
     },
 
-    handleResetPmrFloorAdhesive: async () => {
+    handleResetPmrFloorAdhesive: () => _exclusive(async () => {
         const { selectedLieuId, selectedModuleId, lieux } = get();
         if (!selectedLieuId || !selectedModuleId) return;
 
@@ -2009,7 +2064,9 @@ const useAuditStore = create<AppState>((set, get) => {
         });
 
         await db.lieux.put(lieuToUpdate);
-        set({ lieux: newLieux });
+        // Seule la station réinitialisée est remplacée (B1 : jamais un
+        // instantané de tout le réseau réécrit par-dessus d'autres saisies).
+        _replaceLieuInState(lieuToUpdate);
         await _recordChanges(lieux.filter(l => l.id === selectedLieuId), [lieuToUpdate]);
         // Originaux conservés (marqués 'removed'), jamais effacés.
         await releaseFieldPhotos(db, selectedModuleId);
@@ -2024,7 +2081,7 @@ const useAuditStore = create<AppState>((set, get) => {
             type: 'RESET_AUDIT', entityType: 'lieu', entityId: lieuToUpdate.id, entityLabel: lieuToUpdate.name,
             summary: `Audit Sol PMR réinitialisé — ${lieuToUpdate.name}`,
         });
-    },
+    }),
 
     handlePmrFloorAdhesivePhotoChange: async (adhesiveId, photo_base64) => {
         const { selectedModuleId } = get();
@@ -2214,7 +2271,7 @@ const useAuditStore = create<AppState>((set, get) => {
         });
     },
 
-    handleResetPlanQuartier: async () => {
+    handleResetPlanQuartier: () => _exclusive(async () => {
         const { selectedLieuId, selectedModuleId, lieux } = get();
         if (!selectedLieuId || !selectedModuleId) return;
 
@@ -2234,7 +2291,9 @@ const useAuditStore = create<AppState>((set, get) => {
         delete currentData.lastCheckedAt;
 
         await db.lieux.put(lieuToUpdate);
-        set({ lieux: newLieux });
+        // Seule la station réinitialisée est remplacée (B1 : jamais un
+        // instantané de tout le réseau réécrit par-dessus d'autres saisies).
+        _replaceLieuInState(lieuToUpdate);
         await _recordChanges(lieux.filter(l => l.id === selectedLieuId), [lieuToUpdate]);
 
         await saveHistoryEntry(
@@ -2247,7 +2306,7 @@ const useAuditStore = create<AppState>((set, get) => {
             type: 'RESET_AUDIT', entityType: 'lieu', entityId: lieuToUpdate.id, entityLabel: lieuToUpdate.name,
             summary: `${moduleToUpdate.name} réinitialisé — ${lieuToUpdate.name}`,
         });
-    },
+    }),
 
     handleCognitivePictogramStatusChange: async (pictogramId, status) => {
         const { selectedModuleId } = get();
@@ -2543,7 +2602,7 @@ const useAuditStore = create<AppState>((set, get) => {
         }
     },
 
-    handleResetCategory: async (category) => {
+    handleResetCategory: (category) => _exclusive(async () => {
         try {
             const categoryConfig = AUDIT_CATEGORIES.find(c => c.key === category);
             if (!categoryConfig) return;
@@ -2600,9 +2659,9 @@ const useAuditStore = create<AppState>((set, get) => {
             console.error(`Failed to reset category ${category}:`, error);
             throw error;
         }
-    },
+    }),
 
-    handleResetByModuleType: async (moduleType) => {
+    handleResetByModuleType: (moduleType) => _exclusive(async () => {
         try {
             // SNAPSHOT HISTORY
             const currentLieux = get().lieux;
@@ -2648,9 +2707,9 @@ const useAuditStore = create<AppState>((set, get) => {
             console.error(`Failed to reset module type ${moduleType}:`, error);
             throw error;
         }
-    },
+    }),
     
-    hardResetApplication: async () => {
+    hardResetApplication: () => _exclusive(async () => {
         try {
             // Sauvegarde automatique avant suppression totale de la base.
             await _backupBeforeReset('hard-reset');
@@ -2660,9 +2719,9 @@ const useAuditStore = create<AppState>((set, get) => {
             console.error("Failed to hard reset the application:", error);
             throw new Error("La réinitialisation forcée a échoué.");
         }
-    },
+    }),
     
-    handleResetAll: async () => {
+    handleResetAll: () => _exclusive(async () => {
         try {
             // Instantané capturé maintenant (avant effacement), écrit en
             // archive seulement après confirmation que le reset a réellement
@@ -2698,7 +2757,7 @@ const useAuditStore = create<AppState>((set, get) => {
             console.error("Failed to reset all data:", error);
             throw error;
         }
-    },
+    }),
 
     handleBuildExchangeExport: async (agentName) => {
         setLocalAgentName(agentName);
@@ -2713,7 +2772,7 @@ const useAuditStore = create<AppState>((set, get) => {
 
     handlePreviewExchange: (files) => previewExchangeFiles(files),
 
-    handleConsolidateExchange: async (files) => {
+    handleConsolidateExchange: (files) => _exclusive(async () => {
         // Sauvegarde complète préalable dès que l'import apporte du nouveau :
         // l'historique est conservé, mais l'état courant peut changer.
         const preview = await previewExchangeFiles(files);
@@ -2726,7 +2785,7 @@ const useAuditStore = create<AppState>((set, get) => {
             metadata: { fichiers: files.length, nouvelles: outcome.plan.added.length, connues: outcome.plan.alreadyKnown, misesAJour: outcome.apply.updated },
         });
         return outcome;
-    },
+    }),
 
     backupBeforeUpdate: async () => {
         const PREVIOUS = 'tisseo-audit-pre-update-backup-key';
