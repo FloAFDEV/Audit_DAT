@@ -13,6 +13,8 @@ import { AUDIT_CATEGORIES } from './data/config';
 import { PLAN_QUARTIER_INITIAL_INVENTORY, PLAN_QUARTIER_INITIAL_STATUS } from './data/planQuartierInitialInventory';
 import { v4 as uuidv4 } from 'uuid';
 import { buildFullExportPayload, parseImportPayload, applyImportPayload } from './utils/signageSerializer';
+import { validateImportedLieux } from './utils/importValidation';
+import { migrateLegacyLocalStorageBackups, readBackupJson, writeBackup } from './utils/backups';
 import { recordLocalChanges, setLocalAgentName, buildLocalExchangeFile, previewExchangeFiles, consolidateExchangeFiles, ConsolidationOutcome } from './utils/exchange/observationLog';
 import type { AuditExchangeFile } from './utils/exchange/format';
 import type { ConsolidationPlan } from './utils/exchange/consolidate';
@@ -198,7 +200,10 @@ interface AppState {
     handleResetAll: () => Promise<void>;
 
     // Import action
-    handleImportJsonData: (jsonString: string) => Promise<void>;
+    handleImportJsonData: (jsonString: string, options?: { sourceBackupId?: string }) => Promise<void>;
+    /** Restaure une sauvegarde automatique précise (utils/backups.ts) —
+     *  jamais « la dernière » : sa source ne change pas d'une restauration à l'autre. */
+    handleRestoreBackup: (backupId: string) => Promise<void>;
     /** Sauvegarde locale VÉRIFIÉE (écrite puis relue) avant d'appliquer une
      *  mise à jour de l'application. Renvoie la clé, ou '' en cas d'échec
      *  (jamais considérée réussie sans relecture). */
@@ -1186,42 +1191,31 @@ const useAuditStore = create<AppState>((set, get) => {
      * Si localStorage est plein, déclenche un téléchargement automatique du fichier JSON.
      * @returns la clé localStorage utilisée pour le backup, ou '' si download forcé.
      */
-    const _backupBeforeReset = async (scope: string, options: { requireLocalCopy?: boolean } = {}): Promise<string> => {
+    const _backupBeforeReset = async (
+        scope: string,
+        options: { requireLocalCopy?: boolean; protectIds?: readonly string[] } = {},
+    ): Promise<string> => {
         const fullPayload = await buildFullExportPayload();
-        const now = fullPayload.exportDate;
         // Format identique à l'export JSON v2 (clé 'data' + signageReferences)
-        // pour permettre la restauration complète via
-        // "Restaurer une sauvegarde (.json)".
-        const backup = { ...fullPayload, scope };
-        const json = JSON.stringify(backup);
-        const backupKey = `tisseo-audit-backup-${Date.now()}`;
-        // requireLocalCopy : seule une copie écrite ET relue dans localStorage
-        // compte comme sauvegarde ; aucun téléchargement de repli (il ne
-        // prouve rien) — échec → '' sans toucher au dernier backup connu.
-        if (options.requireLocalCopy) {
-            try {
-                localStorage.setItem(backupKey, json);
-                if (localStorage.getItem(backupKey) !== json) throw new Error('Sauvegarde locale illisible');
-                localStorage.setItem('tisseo-audit-last-backup-key', backupKey);
-                localStorage.setItem('tisseo-audit-last-backup-date', now);
-                return backupKey;
-            } catch {
-                try { localStorage.removeItem(backupKey); } catch { /* ignore */ }
-                return '';
-            }
-        }
+        // pour permettre la restauration complète, y compris via
+        // "Restaurer une sauvegarde (.json)" après téléchargement.
+        // Base de sauvegardes dédiée, écriture relue, rotation bornée
+        // (utils/backups.ts) : la date affichée est toujours celle d'une
+        // sauvegarde réellement présente — jamais avancée sans elle.
+        const result = await writeBackup(fullPayload, scope, { protectIds: options.protectIds ?? [] });
+        if (result.ok) return result.backup.id;
+        console.error(`Sauvegarde automatique « ${scope} » non enregistrée :`, result.error);
+        // requireLocalCopy : seule une copie écrite ET relue compte ; aucun
+        // téléchargement de repli (il ne prouve rien).
+        if (options.requireLocalCopy) return '';
+        // Réinitialisations : téléchargement de secours, en complément
+        // seulement (peu fiable en PWA iOS) — aucune date n'est mise à jour.
         try {
-            localStorage.setItem(backupKey, json);
-            localStorage.setItem('tisseo-audit-last-backup-key', backupKey);
-            localStorage.setItem('tisseo-audit-last-backup-date', now);
-        } catch {
-            // localStorage plein (quota dépassé) → téléchargement automatique du fichier.
-            _triggerJsonDownload(backup, `backup-audit-${scope}-${Date.now()}.json`);
-            // Met quand même à jour la date pour que l'UI affiche l'heure du dernier backup.
-            try { localStorage.setItem('tisseo-audit-last-backup-date', now); } catch { /* ignore */ }
-            return '';
+            _triggerJsonDownload({ ...fullPayload, scope }, `backup-audit-${scope}-${Date.now()}.json`);
+        } catch (error) {
+            console.error('Téléchargement de secours impossible :', error);
         }
-        return backupKey;
+        return '';
     };
 
     // HISTORY HELPERS (INTERNAL)
@@ -1297,6 +1291,21 @@ const useAuditStore = create<AppState>((set, get) => {
             applyTheme(initialTheme);
             
             set({ isAuthenticated, theme: initialTheme });
+
+            // Anciennes sauvegardes localStorage → base de sauvegardes dédiée
+            // (utils/backups.ts) : copie relue avant toute libération, jamais
+            // concernée par la rotation. Un échec laisse tout en place.
+            const legacyBackups = await migrateLegacyLocalStorageBackups().catch(error => {
+                console.warn('Reprise des anciennes sauvegardes reportée :', error);
+                return { migrated: 0, kept: 0 };
+            });
+            if (legacyBackups.migrated > 0) {
+                await logEvent({
+                    type: 'DATA_MIGRATION', entityType: 'backup',
+                    summary: `${legacyBackups.migrated} sauvegarde(s) automatique(s) reprise(s) dans le stockage dédié`,
+                    metadata: { reprises: legacyBackups.migrated, conservees: legacyBackups.kept },
+                });
+            }
 
             const count = await db.lieux.count();
             let data: Lieu[] = [];
@@ -2788,51 +2797,53 @@ const useAuditStore = create<AppState>((set, get) => {
     }),
 
     backupBeforeUpdate: async () => {
-        const PREVIOUS = 'tisseo-audit-pre-update-backup-key';
-        let previous: string | null = null;
-        try { previous = localStorage.getItem(PREVIOUS); } catch { /* ignore */ }
-        const key = await _backupBeforeReset('pre-update', { requireLocalCopy: true });
-        if (!key) return '';
-        // La nouvelle copie est vérifiée : la précédente sauvegarde de mise à
-        // jour (plus ancienne) peut être libérée — jamais avant.
-        try {
-            if (previous && previous !== key) localStorage.removeItem(previous);
-            localStorage.setItem(PREVIOUS, key);
-        } catch { /* ignore */ }
-        return key;
+        // Copie relue obligatoire (aucun téléchargement de repli) ; la
+        // rotation de la base de sauvegardes borne leur nombre — l'ancienne
+        // sauvegarde de mise à jour n'est plus supprimée à la main.
+        return _backupBeforeReset('pre-update', { requireLocalCopy: true });
     },
 
-    handleImportJsonData: async (jsonString: string) => {
+    handleImportJsonData: (jsonString: string, options: { sourceBackupId?: string } = {}) => _exclusive(async () => {
         try {
-            // Parsing + validation des deux formats (v1 lieux seuls / v2 complet).
-            // RÈGLE : un import au format ancien (sans signageReferences) ne touche
-            // JAMAIS au référentiel local — ni écrasement, ni régénération.
+            // 1. Parsing + validation COMPLÈTE (utils/importValidation.ts), formats
+            //    v1 (lieux seuls) et v2 (complet). RÈGLE : un import au format
+            //    ancien (sans signageReferences) ne touche JAMAIS au référentiel
+            //    local — ni écrasement, ni régénération.
             const payload = parseImportPayload(jsonString);
 
-            // Sauvegarde automatique des données actuelles avant remplacement par l'import.
-            await _backupBeforeReset('pre-import');
-            await applyImportPayload(payload);
-
-            // Un import v1 (antérieur à Plans de quartier) ne porte aucun
-            // module PLAN_QUARTIER — sans cette réconciliation immédiate,
-            // l'audit resterait invisible jusqu'au prochain rechargement
-            // complet, alors que rien n'est perdu (cf. reconcilePlanQuartier).
-            // Persistée séparément : applyImportPayload vient d'écrire
-            // payload.lieux tel quel, cette étape ne fait qu'y ajouter ce qui
-            // manquait, jamais une régénération complète.
+            // 2. Réconciliation et migrations EN MÉMOIRE, avant toute écriture :
+            //    une erreur ici laisse la base strictement intacte (auparavant,
+            //    elles s'exécutaient après le remplacement de la table lieux).
+            //    Un import v1 (antérieur à Plans de quartier) ne porte aucun
+            //    module PLAN_QUARTIER — ajouté ici (cf. reconcilePlanQuartier) ;
+            //    un ancien export peut porter la cote T1 83 x 100, corrigée ici.
             const pdqReconciled = await reconcilePlanQuartier(payload.lieux);
-            // Un ancien export peut porter la cote T1 83 x 100 : corrigée dès
-            // l'import plutôt qu'au prochain démarrage.
-            const t1DimensionsMigrated = migrateT1PlanQuartierDimensions(pdqReconciled.lieux);
-            const arenesT1 = migrateArenesT1PlanQuartier(pdqReconciled.lieux);
-            const arenesCognitive = migrateArenesCognitivePictograms(pdqReconciled.lieux);
-            const cognitiveAccessRenamed = migrateCognitivePictogramAccessNames(pdqReconciled.lieux);
-            if (pdqReconciled.changed || t1DimensionsMigrated || arenesT1.changed || arenesCognitive.changed || cognitiveAccessRenamed) await db.lieux.bulkPut(pdqReconciled.lieux);
+            const finalLieux = pdqReconciled.lieux;
+            migrateT1PlanQuartierDimensions(finalLieux);
+            const arenesT1 = migrateArenesT1PlanQuartier(finalLieux);
+            const arenesCognitive = migrateArenesCognitivePictograms(finalLieux);
+            migrateCognitivePictogramAccessNames(finalLieux);
+            const finalCheck = validateImportedLieux(finalLieux);
+            if (!finalCheck.ok) throw new Error(`Données invalides après mise à niveau. ${finalCheck.error}`);
+
+            // 3. Sauvegarde vérifiée des données actuelles, OBLIGATOIRE : sans
+            //    elle, rien n'est remplacé. La source d'une restauration est
+            //    protégée de la rotation — elle reste restaurable à l'identique.
+            const backupId = await _backupBeforeReset(options.sourceBackupId ? 'pre-restore' : 'pre-import', {
+                requireLocalCopy: true,
+                protectIds: options.sourceBackupId ? [options.sourceBackupId] : [],
+            });
+            if (!backupId) {
+                throw new Error("Import annulé : les données actuelles n'ont pas pu être sauvegardées (stockage plein ou indisponible). Aucune donnée n'a été modifiée. Exportez vos données (.json) puis réessayez.");
+            }
+
+            // 4. Écriture unique, dans une seule transaction (lieux + référentiel).
+            await applyImportPayload({ ...payload, lieux: finalLieux });
             await logArenesT1PlanQuartierMigration(arenesT1);
             await logArenesCognitiveMigration(arenesCognitive);
 
             set({
-                lieux: pdqReconciled.lieux,
+                lieux: finalLieux,
                 // Un import v2 remplace aussi signageReferences en base
                 // (applyImportPayload) — sans cette ligne, le store restait sur
                 // l'ancien référentiel jusqu'au prochain rechargement complet,
@@ -2845,16 +2856,26 @@ const useAuditStore = create<AppState>((set, get) => {
             });
             await logEvent({
                 type: 'IMPORT',
-                summary: `Import d'une sauvegarde — ${payload.lieux.length} lieu${payload.lieux.length > 1 ? 'x' : ''}`,
+                summary: options.sourceBackupId
+                    ? `Restauration d'une sauvegarde automatique — ${finalLieux.length} lieu${finalLieux.length > 1 ? 'x' : ''}`
+                    : `Import d'une sauvegarde — ${finalLieux.length} lieu${finalLieux.length > 1 ? 'x' : ''}`,
                 metadata: {
-                    lieux: payload.lieux.length,
+                    lieux: finalLieux.length,
                     referentiel: payload.signageReferences !== undefined,
+                    sauvegardePrealable: backupId,
+                    ...(options.sourceBackupId ? { source: options.sourceBackupId } : {}),
                 },
             });
         } catch (error) {
             console.error("Échec de l'importation :", error);
             throw error;
         }
+    }),
+
+    handleRestoreBackup: async (backupId: string) => {
+        const json = await readBackupJson(backupId);
+        if (!json) throw new Error('Sauvegarde introuvable : elle a peut-être été supprimée.');
+        await get().handleImportJsonData(json, { sourceBackupId: backupId });
     },
 }});
 

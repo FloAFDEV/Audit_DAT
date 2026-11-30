@@ -21,6 +21,10 @@ import { getLieuDefectCount } from '../utils/anomalyDetector';
 import { buildSignageReferencesSeed } from '../data/signage_seed';
 import { generateMaintenanceSummary } from '../utils/maintenanceGenerator';
 import { parseImportPayload, applyImportPayload } from '../utils/signageSerializer';
+import { backupDb, latestBackup, listBackups, readBackupJson, writeBackup } from '../utils/backups';
+
+/** Contenu de la sauvegarde automatique la plus récente (base de sauvegardes dédiée). */
+const latestBackupJson = async () => { const b = await latestBackup(); return b ? readBackupJson(b.id) : undefined; };
 
 const { TripodeEntree: TE, TripodeSortie: TS, VantauxEntree: VE, VantauxReversible: VR, PMRVantaux } = EcaEquipmentType;
 const NOW = '2026-10-22T08:00:00.000Z';
@@ -283,6 +287,8 @@ const expectCorrectionKeptAndAuditReset = (lieux: Lieu[], m: string) => {
 beforeEach(async () => {
     vi.restoreAllMocks();
     localStorage.clear();
+    await backupDb.meta.clear();
+    await backupDb.contents.clear();
     await db.lieux.clear();
     await db.history.clear();
     await db.events.clear();
@@ -331,8 +337,7 @@ describe('store — persistance des corrections terrain', () => {
         await useAuditStore.getState().handleEcaAdhesiveStatusChange('eca-2', AdhesiveStatus.ToBeReplaced);
 
         await useAuditStore.getState().handleResetAll();
-        const backupKey = localStorage.getItem('tisseo-audit-last-backup-key')!;
-        const payload = parseImportPayload(localStorage.getItem(backupKey)!);
+        const payload = parseImportPayload((await latestBackupJson())!);
         const backedUp = ecaAt(payload.lieux, m, 2);
         expect(backedUp.fieldTypeCorrection?.initialType).toBe(TS);
         expect(backedUp.adhesives['eca-2']).toBe(AdhesiveStatus.ToBeReplaced);
@@ -383,7 +388,7 @@ describe('store — alignement prudent des valideurs confirmés au démarrage', 
         expect(ecaAt(lieux, mod('ARG'), 2).type).toBe(TE);
 
         // Sauvegarde préalable : contient l'état d'avant alignement.
-        const backup = parseImportPayload(localStorage.getItem(localStorage.getItem('tisseo-audit-last-backup-key')!)!);
+        const backup = parseImportPayload((await latestBackupJson())!);
         expect(ecaAt(backup.lieux, mod('EMP'), 5).type).toBe(TE);
 
         const summarize = async () => {
@@ -397,10 +402,10 @@ describe('store — alignement prudent des valideurs confirmés au démarrage', 
 
         // Persisté, et un second démarrage ne refait rien.
         expect(ecaAt(await db.lieux.toArray(), mod('EMP'), 5).type).toBe(TS);
-        const backupKey = localStorage.getItem('tisseo-audit-last-backup-key');
+        const backupId = (await latestBackup())?.id;
         await reload();
         expect(await summarize()).toEqual({ aligned: 4, conflicts: 4 });
-        expect(localStorage.getItem('tisseo-audit-last-backup-key')).toBe(backupKey);
+        expect((await latestBackup())?.id).toBe(backupId);
     }, 60000);
 
     it('sauvegarde impossible : aucun alignement', async () => {
@@ -416,16 +421,9 @@ describe('store — alignement prudent des valideurs confirmés au démarrage', 
     // --- R1 : seule une copie locale écrite et relue autorise l'alignement ---
     const ecaModuleIds = [...new Set(CONFIRMED_ECA_SOURCE_CORRECTIONS.map(c => c.moduleId))];
     const ecaSnapshot = (lieux: Lieu[]) => JSON.stringify(ecaModuleIds.map(id => moduleById(lieux, id).data));
-    const backupKeys = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)
-        .filter(k => k.startsWith('tisseo-audit-backup-'));
-    /** localStorage refuse toute nouvelle sauvegarde (quota), le reste fonctionne. */
-    const failBackupWrites = () => {
-        const setItem = localStorage.setItem.bind(localStorage);
-        return vi.spyOn(localStorage, 'setItem').mockImplementation((k: string, v: string) => {
-            if (k.startsWith('tisseo-audit-backup-')) throw new Error('QuotaExceededError');
-            setItem(k, v);
-        });
-    };
+    const backupKeys = async () => (await listBackups()).map(b => b.id);
+    /** La base de sauvegardes refuse toute nouvelle sauvegarde (quota), le reste fonctionne. */
+    const failBackupWrites = () => vi.spyOn(backupDb.contents, 'put').mockRejectedValue(new Error('QuotaExceededError'));
     /** Neutralise et compte les téléchargements de secours (_triggerJsonDownload). */
     const countDownloads = () => {
         const downloads: string[] = [];
@@ -445,10 +443,10 @@ describe('store — alignement prudent des valideurs confirmés au démarrage', 
     it('R1 — sauvegarde locale réussie : copie relisible créée, puis alignement', async () => {
         await seedWithFieldCorrection();
         const lieux = await reload();
-        const keys = backupKeys();
+        const keys = await backupKeys();
         expect(keys).toHaveLength(1);
-        expect(localStorage.getItem('tisseo-audit-last-backup-key')).toBe(keys[0]);
-        const backup = JSON.parse(localStorage.getItem(keys[0])!);
+        expect((await latestBackup())?.id).toBe(keys[0]);
+        const backup = JSON.parse((await readBackupJson(keys[0]))!);
         expect(backup.scope).toBe('eca-source-alignment');
         expect(ecaAt(backup.data, mod('EMP'), 5).type).toBe(TE);
         expect(ecaAt(lieux, mod('EMP'), 5).type).toBe(TS);
@@ -458,7 +456,9 @@ describe('store — alignement prudent des valideurs confirmés au démarrage', 
 
     it('R1 — sauvegarde locale impossible : aucun valideur modifié, échec journalisé une fois, sans téléchargement', async () => {
         const seeded = await seedWithFieldCorrection();
-        localStorage.setItem('tisseo-audit-last-backup-key', 'tisseo-audit-backup-precedent');
+        // Sauvegarde antérieure (autre contenu) : doit rester la dernière, intacte.
+        const previous = await writeBackup({ exportDate: '2026-01-01T00:00:00.000Z', data: [{ id: 'precedent' }], signageReferences: [] }, 'pre-import');
+        expect(previous.ok).toBe(true);
         failBackupWrites();
         const dl = countDownloads();
         try {
@@ -474,8 +474,8 @@ describe('store — alignement prudent des valideurs confirmés au démarrage', 
         } finally {
             dl.restore();
         }
-        expect(backupKeys()).toEqual([]);
-        expect(localStorage.getItem('tisseo-audit-last-backup-key')).toBe('tisseo-audit-backup-precedent');
+        expect(await backupKeys()).toEqual([previous.backup!.id]);
+        expect((await latestBackup())?.id).toBe(previous.backup!.id);
         const events = await db.events.toArray();
         expect(events.filter(e => e.entityId?.startsWith('eca-source-alignment:'))).toEqual([]);
         expect(events.filter(e => e.entityId === 'eca-source-alignment-backup-failed')).toHaveLength(1);
@@ -487,11 +487,12 @@ describe('store — alignement prudent des valideurs confirmés au démarrage', 
 
     it('R1 — copie locale illisible après écriture : aucun alignement', async () => {
         const seeded = await seedOldSource();
-        const getItem = localStorage.getItem.bind(localStorage);
-        vi.spyOn(localStorage, 'getItem').mockImplementation((k: string) => (k.startsWith('tisseo-audit-backup-') ? '{}' : getItem(k)));
+        // Relecture altérée : la copie lue ne correspond pas à celle écrite.
+        vi.spyOn(backupDb.contents, 'get').mockImplementation(((id: unknown) => Promise.resolve({ id: String(id), json: '{}' })) as never);
         const lieux = await reload();
         expect(ecaSnapshot(lieux)).toBe(ecaSnapshot(seeded));
-        expect(backupKeys()).toEqual([]);
+        vi.restoreAllMocks();
+        expect(await backupKeys()).toEqual([]);
     }, 60000);
 
     it('R1 — le téléchargement de secours (réinitialisations) ne suffit jamais à aligner', async () => {

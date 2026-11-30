@@ -12,6 +12,7 @@ import ConfirmationModal from './components/ConfirmationModal';
 import ReminderModal from './components/ReminderModal';
 import AboutModal from './components/AboutModal';
 import ErrorBoundary from './components/ErrorBoundary';
+import BackupsModal from './components/BackupsModal';
 import { Toaster } from 'react-hot-toast';
 import { useAppHandlers } from './hooks/useAppHandlers';
 
@@ -25,20 +26,43 @@ const Loader: React.FC = () => (
 // Écran affiché quand store.init() a échoué à charger les données — sans lui,
 // cet échec passait inaperçu et l'utilisateur atterrissait sur un tableau de
 // bord vide, indiscernable d'un réseau réellement sans lieu (cf. store.ts::init).
-const InitErrorScreen: React.FC<{ message: string }> = ({ message }) => (
-  <div className="flex items-center justify-center min-h-screen bg-slate-50 dark:bg-slate-900 p-8" role="alert">
-    <div className="max-w-md text-center">
-      <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100 mb-2">Chargement impossible</h1>
-      <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">{message}</p>
-      <button
-        onClick={() => window.location.reload()}
-        className="inline-flex items-center gap-2 rounded-md bg-teal-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-800 transition-colors"
-      >
-        Réessayer
-      </button>
+// La restauration y reste accessible (B2) : les sauvegardes automatiques vivent
+// dans une base distincte (utils/backups.ts), lisible même quand les données
+// d'audit ne se chargent plus. Après restauration, rechargement complet.
+const InitErrorScreen: React.FC<{ message: string }> = ({ message }) => {
+  const [isBackupsOpen, setIsBackupsOpen] = useState(false);
+  const handleRestoreBackup = useAuditStore(s => s.handleRestoreBackup);
+  const handleImportJsonData = useAuditStore(s => s.handleImportJsonData);
+  return (
+    <div className="flex items-center justify-center min-h-screen bg-slate-50 dark:bg-slate-900 p-8">
+      <div className="max-w-md text-center" role="alert">
+        <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100 mb-2">Chargement impossible</h1>
+        <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">{message}</p>
+        <div className="flex flex-col items-center justify-center gap-3 sm:flex-row">
+          <button
+            onClick={() => window.location.reload()}
+            className="inline-flex min-h-11 items-center gap-2 rounded-md bg-teal-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-800 transition-colors"
+          >
+            Réessayer
+          </button>
+          <button
+            onClick={() => setIsBackupsOpen(true)}
+            className="inline-flex min-h-11 items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium text-teal-800 ring-1 ring-inset ring-teal-700 hover:bg-teal-50 dark:text-teal-300 dark:ring-teal-400 dark:hover:bg-slate-800 transition-colors"
+          >
+            Restaurer une sauvegarde
+          </button>
+        </div>
+      </div>
+      <BackupsModal
+        isOpen={isBackupsOpen}
+        onClose={() => setIsBackupsOpen(false)}
+        onRestore={handleRestoreBackup}
+        onImportFile={json => handleImportJsonData(json)}
+        onRestored={() => window.location.reload()}
+      />
     </div>
-  </div>
-);
+  );
+};
 
 // New success animation component as requested by the user.
 const SuccessAnimation: React.FC = () => (

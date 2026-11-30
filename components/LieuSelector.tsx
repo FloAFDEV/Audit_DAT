@@ -10,6 +10,8 @@ import { CategoryIcon } from './CategoryIcon';
 import ConfirmationModal from './ConfirmationModal';
 import MultiAgentExchangeModal from './MultiAgentExchangeModal';
 import PhotoExportModal from './PhotoExportModal';
+import BackupsModal, { downloadBackup } from './BackupsModal';
+import { BACKUPS_CHANGED_EVENT, BackupMeta, latestBackup } from '../utils/backups';
 import { ExportMenu, SyncMenu } from './ActionsMenu';
 import toast from 'react-hot-toast';
 import ThemeSelector from './ThemeSelector';
@@ -97,43 +99,23 @@ const LieuSelector: React.FC<LieuSelectorProps> = (props) => {
     const [isPhotoExportOpen, setIsPhotoExportOpen] = useState(false);
 
     // ── Backup auto ──────────────────────────────────────────────────────────
-    const [lastBackupDate, setLastBackupDate] = useState<string | null>(() => {
-        try { return localStorage.getItem('tisseo-audit-last-backup-date'); } catch { return null; }
-    });
+    // Date de la sauvegarde la plus récente RÉELLEMENT présente dans la base de
+    // sauvegardes (utils/backups.ts) — jamais une date sans sauvegarde derrière.
+    const [lastBackup, setLastBackup] = useState<BackupMeta | null>(null);
+    const [isBackupsOpen, setIsBackupsOpen] = useState(false);
+    const handleRestoreBackup = useAuditStore(s => s.handleRestoreBackup);
 
-    // Rafraîchit la date du dernier backup quand elle change (ex. après un reset).
     useEffect(() => {
-        const onStorage = (e: StorageEvent) => {
-            if (e.key === 'tisseo-audit-last-backup-date') setLastBackupDate(e.newValue);
-        };
-        window.addEventListener('storage', onStorage);
-        return () => window.removeEventListener('storage', onStorage);
+        let alive = true;
+        const refresh = () => { latestBackup().then(b => { if (alive) setLastBackup(b ?? null); }, () => { if (alive) setLastBackup(null); }); };
+        refresh();
+        window.addEventListener(BACKUPS_CHANGED_EVENT, refresh);
+        return () => { alive = false; window.removeEventListener(BACKUPS_CHANGED_EVENT, refresh); };
     }, []);
 
     const handleDownloadLastBackup = () => {
-        try {
-            const key = localStorage.getItem('tisseo-audit-last-backup-key');
-            if (!key) { toast.error("Aucun backup automatique disponible."); return; }
-            const json = localStorage.getItem(key);
-            if (!json) { toast.error("Le backup est introuvable ou a été supprimé."); return; }
-            const blob = new Blob([json], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `backup-audit-auto-${new Date().toISOString().slice(0, 10)}.json`;
-            a.click();
-            URL.revokeObjectURL(url);
-        } catch { toast.error("Erreur lors du téléchargement du backup."); }
-    };
-
-    const handleRestoreFromLastBackup = () => {
-        try {
-            const key = localStorage.getItem('tisseo-audit-last-backup-key');
-            if (!key) { toast.error("Aucun backup automatique disponible."); return; }
-            const json = localStorage.getItem(key);
-            if (!json) { toast.error("Le backup est introuvable ou a été supprimé."); return; }
-            setImportFileContent(json);
-        } catch { toast.error("Erreur lors de la restauration du backup."); }
+        if (!lastBackup) { toast.error("Aucun backup automatique disponible."); return; }
+        downloadBackup(lastBackup).catch(() => toast.error("Le backup est introuvable ou a été supprimé."));
     };
 
     const getSortOrderKey = (filter: AuditCategory | 'ALL') => `tisseo-audit-sort-order-${filter}`;
@@ -209,9 +191,6 @@ const LieuSelector: React.FC<LieuSelectorProps> = (props) => {
     const handleConfirmImport = () => {
         if (importFileContent) onImportJson(importFileContent);
         setImportFileContent(null);
-        setTimeout(() => {
-            try { setLastBackupDate(localStorage.getItem('tisseo-audit-last-backup-date')); } catch { /* ignore */ }
-        }, 500);
     };
 
     // FIX: Defined handleResetRequest to set the state for the confirmation modal.
@@ -247,10 +226,6 @@ const LieuSelector: React.FC<LieuSelectorProps> = (props) => {
             else if (resetTarget.type === 'MODULE_TYPE') onResetByModuleType(resetTarget.value);
         }
         setResetTarget(null);
-        // Met à jour la date du backup après un reset (le backup vient d'être créé dans le store).
-        setTimeout(() => {
-            try { setLastBackupDate(localStorage.getItem('tisseo-audit-last-backup-date')); } catch { /* ignore */ }
-        }, 500);
     };
 
     const resetModalProps = useMemo(() => {
@@ -426,10 +401,10 @@ const LieuSelector: React.FC<LieuSelectorProps> = (props) => {
                             onOpenMultiAgent={() => setIsMultiAgentOpen(true)}
                             onOpenPhotoExport={() => setIsPhotoExportOpen(true)}
                             onResetRequest={handleResetRequest}
-                            isModalOpen={!!resetTarget || !!importFileContent || isMultiAgentOpen || isPhotoExportOpen}
-                            lastBackupDate={lastBackupDate}
+                            isModalOpen={!!resetTarget || !!importFileContent || isMultiAgentOpen || isPhotoExportOpen || isBackupsOpen}
+                            lastBackupDate={lastBackup?.createdAt ?? null}
                             onDownloadLastBackup={handleDownloadLastBackup}
-                            onRestoreFromLastBackup={handleRestoreFromLastBackup}
+                            onRestoreFromLastBackup={() => setIsBackupsOpen(true)}
                         />
                     </div>
                 </div>
@@ -467,6 +442,12 @@ const LieuSelector: React.FC<LieuSelectorProps> = (props) => {
             />
             <MultiAgentExchangeModal isOpen={isMultiAgentOpen} onClose={() => setIsMultiAgentOpen(false)} />
             <PhotoExportModal isOpen={isPhotoExportOpen} onClose={() => setIsPhotoExportOpen(false)} />
+            <BackupsModal
+                isOpen={isBackupsOpen}
+                onClose={() => setIsBackupsOpen(false)}
+                onRestore={handleRestoreBackup}
+                onRestored={() => toast.success('Sauvegarde restaurée.')}
+            />
             <ConfirmationModal isOpen={!!importFileContent} onClose={() => setImportFileContent(null)} onConfirm={handleConfirmImport} title="Importer les données" message="Êtes-vous sûr ? Toutes les données actuelles seront remplacées par les données importées." mainIcon={<div className="mx-auto flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-sky-100 sm:mx-0 sm:h-10 sm:w-10"><Upload className="h-6 w-6 text-sky-600" aria-hidden="true" /></div>} confirmButtonClass="inline-flex w-full justify-center rounded-md bg-sky-700 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-sky-800 sm:ml-3 sm:w-auto" icon={<Upload className="h-5 w-5 text-sky-600" />} isDestructive />
         </div>
     );

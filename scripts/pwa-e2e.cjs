@@ -202,7 +202,8 @@ const scenarioUpdate = async (profile) => {
         page.getByTestId('pwa-update').getByRole('button', { name: 'Mettre à jour' }).click(),
     ]);
     await home(page);
-    const backupOk = await page.evaluate(() => { const k = localStorage.getItem('tisseo-audit-pre-update-backup-key'); const v = k && localStorage.getItem(k); return !!v && JSON.parse(v).scope === 'pre-update' && Array.isArray(JSON.parse(v).data); });
+    // Sauvegarde avant mise à jour : base de sauvegardes dédiée (utils/backups.ts).
+    const backupOk = await page.evaluate(() => new Promise(res => { const q = indexedDB.open('TisseoAuditBackups'); q.onerror = () => res(false); q.onsuccess = () => { const t = q.result.transaction(['meta', 'contents']); const g = t.objectStore('meta').getAll(); g.onsuccess = () => { const m = g.result.filter(b => b.scope === 'pre-update').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]; if (!m) { q.result.close(); return res(false); } const c = t.objectStore('contents').get(m.id); c.onsuccess = () => { const v = c.result && JSON.parse(c.result.json); q.result.close(); res(!!v && v.scope === 'pre-update' && Array.isArray(v.data)); }; }; }; }));
     const hasMarker = await page.evaluate(async () => { for (const k of await caches.keys()) { const c = await caches.open(k); if ((await c.keys()).some(r => r.url.includes('pwa-e2e-update-marker'))) return true; } return false; });
     const afterUpd = await dbRead(page, PMR_STATUS);
     check('8d. Mise à jour appliquée sur confirmation, sauvegarde vérifiée, données intactes', hasMarker && backupOk && afterUpd === before, `nouvelle version en cache : ${hasMarker}, sauvegarde : ${backupOk}, PMR : ${before} → ${afterUpd}`);

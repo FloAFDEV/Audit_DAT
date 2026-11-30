@@ -211,7 +211,7 @@ export const SyncMenu: React.FC<SyncMenuProps> = ({ onExportJson, onImportJson, 
                                         <Download className="w-4 h-4 text-teal-500 dark:text-teal-400" /><span>Télécharger le backup auto (.json)</span>
                                     </button>
                                     <button onClick={() => { onRestoreFromLastBackup(); handleClose(); }} className="w-full text-left flex items-center gap-3 px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 hover:text-gray-900 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-slate-100 menu-item-animate" role="menuitem" style={{ animationDelay: getDelay() }}>
-                                        <Upload className="w-4 h-4 text-teal-500 dark:text-teal-400" /><span>Restaurer depuis le backup auto</span>
+                                        <Upload className="w-4 h-4 text-teal-500 dark:text-teal-400" /><span>Restaurer depuis un backup auto…</span>
                                     </button>
                                 </>
                             )}
