@@ -13,6 +13,8 @@ import { AUDIT_CATEGORIES } from './data/config';
 import { PLAN_QUARTIER_INITIAL_INVENTORY, PLAN_QUARTIER_INITIAL_STATUS } from './data/planQuartierInitialInventory';
 import { v4 as uuidv4 } from 'uuid';
 import { buildFullExportPayload, parseImportPayload, applyImportPayload } from './utils/signageSerializer';
+import { validateImportedLieux } from './utils/importValidation';
+import { migrateLegacyLocalStorageBackups, readBackupJson, writeBackup } from './utils/backups';
 import { recordLocalChanges, setLocalAgentName, buildLocalExchangeFile, previewExchangeFiles, consolidateExchangeFiles, ConsolidationOutcome } from './utils/exchange/observationLog';
 import type { AuditExchangeFile } from './utils/exchange/format';
 import type { ConsolidationPlan } from './utils/exchange/consolidate';
@@ -198,7 +200,10 @@ interface AppState {
     handleResetAll: () => Promise<void>;
 
     // Import action
-    handleImportJsonData: (jsonString: string) => Promise<void>;
+    handleImportJsonData: (jsonString: string, options?: { sourceBackupId?: string }) => Promise<void>;
+    /** Restaure une sauvegarde automatique précise (utils/backups.ts) —
+     *  jamais « la dernière » : sa source ne change pas d'une restauration à l'autre. */
+    handleRestoreBackup: (backupId: string) => Promise<void>;
     /** Sauvegarde locale VÉRIFIÉE (écrite puis relue) avant d'appliquer une
      *  mise à jour de l'application. Renvoie la clé, ou '' en cas d'échec
      *  (jamais considérée réussie sans relecture). */
@@ -940,8 +945,9 @@ const reconcilePlanQuartier = async (lieux: Lieu[]): Promise<{ lieux: Lieu[]; ch
 const useAuditStore = create<AppState>((set, get) => {
     /**
      * Écrit une modification sur UNE station : clone, applique updateFn,
-     * persiste en base puis synchronise le store — dans ce seul geste, pour
-     * que Dexie et Zustand ne divergent jamais. Deux façons de désigner la
+     * l'affiche immédiatement puis la persiste via la file d'écriture
+     * (cf. _enqueue) — en cas d'échec, l'écran revient au contenu enregistré :
+     * Dexie et Zustand ne divergent jamais durablement. Deux façons de désigner la
      * station, avec un comportement d'absence volontairement différent :
      *  - `mode: 'selected'` (terrain) : si aucune station n'est sélectionnée,
      *    ou si elle est introuvable, ne fait RIEN (silencieux) — état
@@ -959,6 +965,53 @@ const useAuditStore = create<AppState>((set, get) => {
             console.warn("Journal d'observations non mis à jour :", error);
         }
     };
+
+    // -----------------------------------------------------------------
+    // File d'écriture (B1) — une seule écriture Dexie à la fois.
+    // -----------------------------------------------------------------
+    // Auparavant, chaque modification partait d'un instantané de TOUT le
+    // tableau lieux pris au début de l'appel, puis le réécrivait après
+    // l'écriture en base : deux saisies rapprochées (deux statuts, statut +
+    // commentaire, photo + statut, ou un changement de station pendant une
+    // écriture) se neutralisaient — la seconde réécrivait l'état d'avant la
+    // première, en mémoire puis en base à l'écriture suivante.
+    // Désormais :
+    //   1. la modification s'applique IMMÉDIATEMENT à l'état le plus récent,
+    //      pour la seule station visée (aucun autre lieu réécrit) — l'écran
+    //      ne revient jamais à une valeur dépassée pendant la frappe ;
+    //   2. l'écriture en base passe par une file unique et écrit l'état le
+    //      plus récent de la station au moment où elle s'exécute ;
+    //   3. en cas d'échec, la station revient à son contenu réellement
+    //      enregistré (écran = base), l'agent est prévenu et la promesse
+    //      rejette — jamais une modification affichée que la base n'a pas.
+    // Les opérations sur tout le réseau (import, restauration, resets,
+    // consolidation) s'exécutent en exclusivité dans cette même file.
+    let writeChain: Promise<unknown> = Promise.resolve();
+    let exclusiveDepth = 0;
+    const lastPersisted = new Map<string, Lieu>();
+    // Révision par station : une écriture échouée annule aussi les
+    // modifications de la même station saisies avant son échec (l'écran est
+    // revenu au contenu enregistré) — elles ne sont ni écrites ni journalisées.
+    const revisions = new Map<string, number>();
+    const discardedUpTo = new Map<string, number>();
+
+    const _enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+        // Appel imbriqué depuis une opération exclusive déjà en cours : la
+        // file attend justement cette opération — exécution directe.
+        if (exclusiveDepth > 0) return task();
+        const run = writeChain.then(task, task);
+        writeChain = run.catch(() => undefined);
+        return run;
+    };
+
+    const _exclusive = <T>(task: () => Promise<T>): Promise<T> => _enqueue(async () => {
+        exclusiveDepth++;
+        try { return await task(); } finally { exclusiveDepth--; }
+    });
+
+    /** Remplace UNE station dans l'état le plus récent (jamais un instantané). */
+    const _replaceLieuInState = (lieu: Lieu) =>
+        set(state => ({ lieux: state.lieux.map(l => l.id === lieu.id ? lieu : l) }));
 
     const _updateLieuById = async (
         target: { mode: 'selected' } | { mode: 'byId'; id: string },
@@ -978,43 +1031,50 @@ const useAuditStore = create<AppState>((set, get) => {
         }
 
         // Deep clone to avoid direct state mutation
-        const clonedLieu = JSON.parse(JSON.stringify(lieuToUpdate));
-
+        const clonedLieu: Lieu = JSON.parse(JSON.stringify(lieuToUpdate));
         updateFn(clonedLieu);
+        const revision = (revisions.get(id) ?? 0) + 1;
+        revisions.set(id, revision);
+        _replaceLieuInState(clonedLieu);
 
-        try {
-            await db.lieux.put(clonedLieu);
-        } catch (error) {
-            // Écriture IndexedDB échouée (ex. quota de stockage dépassé) : on ne
-            // met JAMAIS à jour l'état local dans ce cas, sinon l'écran afficherait
-            // une modification que la base n'a pas réellement enregistrée — un
-            // agent terrain croirait avoir sauvegardé une observation qui serait
-            // perdue au rechargement suivant.
-            console.error("Échec de l'enregistrement en base :", error);
-            toast.error("Échec de l'enregistrement — vérifiez l'espace de stockage disponible. Votre dernière modification n'a pas été sauvegardée, réessayez.", { duration: 8000 });
-            // Best-effort : journalise l'échec pour le diagnostic ultérieur (ex.
-            // « le stockage a commencé à saturer à partir de telle date »). Ne
-            // doit jamais faire échouer CE bloc catch lui-même si l'écriture du
-            // journal échoue à son tour (logEvent avale déjà ses propres erreurs).
-            await logEvent({
-                type: 'PERSISTENCE_ERROR', entityType: 'lieu', entityId: id, entityLabel: lieuToUpdate.name,
-                summary: `Échec d'enregistrement — ${lieuToUpdate.name}`,
-                metadata: { message: error instanceof Error ? error.message : String(error) },
-            });
-            // On relance l'erreur (en plus du toast déjà affiché ci-dessus) :
-            // plusieurs appelants (les resets DAT/ECA/P+R/Signalétique/Pictos,
-            // via createResetHandler → showPromiseToast) attendent cette promesse
-            // pour savoir si l'opération a réussi. Sans ce throw, l'échec serait
-            // avalé et resolve() silencieusement — showPromiseToast afficherait
-            // alors un second toast « Réinitialisation terminée », contradictoire
-            // avec l'échec réel qui venait d'être signalé.
-            throw error;
-        }
-
-        const updatedLieux = lieux.map(l => l.id === id ? clonedLieu : l);
-        set({ lieux: updatedLieux });
-        await _recordChanges([lieuToUpdate], [clonedLieu]);
-        return clonedLieu;
+        return _enqueue(async () => {
+            if ((discardedUpTo.get(id) ?? 0) >= revision) {
+                throw new Error("Modification non enregistrée : l'enregistrement précédent de cette station a échoué.");
+            }
+            // État le plus récent de la station : inclut les modifications
+            // saisies depuis (elles sont donc toutes écrites, dans l'ordre).
+            const latest = get().lieux.find(l => l.id === id);
+            if (!latest) return clonedLieu; // station retirée entre-temps (import, reset)
+            if (lastPersisted.get(id) !== latest) {
+                try {
+                    await db.lieux.put(latest);
+                    lastPersisted.set(id, latest);
+                } catch (error) {
+                    // Écriture IndexedDB échouée (ex. quota de stockage dépassé) :
+                    // l'écran revient au contenu réellement enregistré — un agent
+                    // terrain ne doit jamais croire sauvegardée une observation
+                    // qui serait perdue au rechargement suivant.
+                    console.error("Échec de l'enregistrement en base :", error);
+                    let persisted: Lieu | undefined;
+                    try { persisted = await db.lieux.get(id); } catch { /* lecture impossible */ }
+                    discardedUpTo.set(id, revisions.get(id) ?? revision);
+                    _replaceLieuInState(persisted ?? lieuToUpdate);
+                    if (persisted) lastPersisted.set(id, persisted);
+                    toast.error("Échec de l'enregistrement — vérifiez l'espace de stockage disponible. Votre dernière modification n'a pas été sauvegardée, réessayez.", { duration: 8000 });
+                    // Best-effort : journalise l'échec pour le diagnostic ultérieur.
+                    await logEvent({
+                        type: 'PERSISTENCE_ERROR', entityType: 'lieu', entityId: id, entityLabel: lieuToUpdate.name,
+                        summary: `Échec d'enregistrement — ${lieuToUpdate.name}`,
+                        metadata: { message: error instanceof Error ? error.message : String(error) },
+                    });
+                    // Relancée : les resets construits sur _updateLieu (via
+                    // showPromiseToast) ne doivent jamais afficher un faux succès.
+                    throw error;
+                }
+            }
+            await _recordChanges([lieuToUpdate], [clonedLieu]);
+            return clonedLieu;
+        });
     };
 
     /** Terrain : opère toujours sur la station actuellement sélectionnée. */
@@ -1131,42 +1191,31 @@ const useAuditStore = create<AppState>((set, get) => {
      * Si localStorage est plein, déclenche un téléchargement automatique du fichier JSON.
      * @returns la clé localStorage utilisée pour le backup, ou '' si download forcé.
      */
-    const _backupBeforeReset = async (scope: string, options: { requireLocalCopy?: boolean } = {}): Promise<string> => {
+    const _backupBeforeReset = async (
+        scope: string,
+        options: { requireLocalCopy?: boolean; protectIds?: readonly string[] } = {},
+    ): Promise<string> => {
         const fullPayload = await buildFullExportPayload();
-        const now = fullPayload.exportDate;
         // Format identique à l'export JSON v2 (clé 'data' + signageReferences)
-        // pour permettre la restauration complète via
-        // "Restaurer une sauvegarde (.json)".
-        const backup = { ...fullPayload, scope };
-        const json = JSON.stringify(backup);
-        const backupKey = `tisseo-audit-backup-${Date.now()}`;
-        // requireLocalCopy : seule une copie écrite ET relue dans localStorage
-        // compte comme sauvegarde ; aucun téléchargement de repli (il ne
-        // prouve rien) — échec → '' sans toucher au dernier backup connu.
-        if (options.requireLocalCopy) {
-            try {
-                localStorage.setItem(backupKey, json);
-                if (localStorage.getItem(backupKey) !== json) throw new Error('Sauvegarde locale illisible');
-                localStorage.setItem('tisseo-audit-last-backup-key', backupKey);
-                localStorage.setItem('tisseo-audit-last-backup-date', now);
-                return backupKey;
-            } catch {
-                try { localStorage.removeItem(backupKey); } catch { /* ignore */ }
-                return '';
-            }
-        }
+        // pour permettre la restauration complète, y compris via
+        // "Restaurer une sauvegarde (.json)" après téléchargement.
+        // Base de sauvegardes dédiée, écriture relue, rotation bornée
+        // (utils/backups.ts) : la date affichée est toujours celle d'une
+        // sauvegarde réellement présente — jamais avancée sans elle.
+        const result = await writeBackup(fullPayload, scope, { protectIds: options.protectIds ?? [] });
+        if (result.ok) return result.backup.id;
+        console.error(`Sauvegarde automatique « ${scope} » non enregistrée :`, result.error);
+        // requireLocalCopy : seule une copie écrite ET relue compte ; aucun
+        // téléchargement de repli (il ne prouve rien).
+        if (options.requireLocalCopy) return '';
+        // Réinitialisations : téléchargement de secours, en complément
+        // seulement (peu fiable en PWA iOS) — aucune date n'est mise à jour.
         try {
-            localStorage.setItem(backupKey, json);
-            localStorage.setItem('tisseo-audit-last-backup-key', backupKey);
-            localStorage.setItem('tisseo-audit-last-backup-date', now);
-        } catch {
-            // localStorage plein (quota dépassé) → téléchargement automatique du fichier.
-            _triggerJsonDownload(backup, `backup-audit-${scope}-${Date.now()}.json`);
-            // Met quand même à jour la date pour que l'UI affiche l'heure du dernier backup.
-            try { localStorage.setItem('tisseo-audit-last-backup-date', now); } catch { /* ignore */ }
-            return '';
+            _triggerJsonDownload({ ...fullPayload, scope }, `backup-audit-${scope}-${Date.now()}.json`);
+        } catch (error) {
+            console.error('Téléchargement de secours impossible :', error);
         }
-        return backupKey;
+        return '';
     };
 
     // HISTORY HELPERS (INTERNAL)
@@ -1242,6 +1291,21 @@ const useAuditStore = create<AppState>((set, get) => {
             applyTheme(initialTheme);
             
             set({ isAuthenticated, theme: initialTheme });
+
+            // Anciennes sauvegardes localStorage → base de sauvegardes dédiée
+            // (utils/backups.ts) : copie relue avant toute libération, jamais
+            // concernée par la rotation. Un échec laisse tout en place.
+            const legacyBackups = await migrateLegacyLocalStorageBackups().catch(error => {
+                console.warn('Reprise des anciennes sauvegardes reportée :', error);
+                return { migrated: 0, kept: 0 };
+            });
+            if (legacyBackups.migrated > 0) {
+                await logEvent({
+                    type: 'DATA_MIGRATION', entityType: 'backup',
+                    summary: `${legacyBackups.migrated} sauvegarde(s) automatique(s) reprise(s) dans le stockage dédié`,
+                    metadata: { reprises: legacyBackups.migrated, conservees: legacyBackups.kept },
+                });
+            }
 
             const count = await db.lieux.count();
             let data: Lieu[] = [];
@@ -1983,7 +2047,7 @@ const useAuditStore = create<AppState>((set, get) => {
         });
     },
 
-    handleResetPmrFloorAdhesive: async () => {
+    handleResetPmrFloorAdhesive: () => _exclusive(async () => {
         const { selectedLieuId, selectedModuleId, lieux } = get();
         if (!selectedLieuId || !selectedModuleId) return;
 
@@ -2009,7 +2073,9 @@ const useAuditStore = create<AppState>((set, get) => {
         });
 
         await db.lieux.put(lieuToUpdate);
-        set({ lieux: newLieux });
+        // Seule la station réinitialisée est remplacée (B1 : jamais un
+        // instantané de tout le réseau réécrit par-dessus d'autres saisies).
+        _replaceLieuInState(lieuToUpdate);
         await _recordChanges(lieux.filter(l => l.id === selectedLieuId), [lieuToUpdate]);
         // Originaux conservés (marqués 'removed'), jamais effacés.
         await releaseFieldPhotos(db, selectedModuleId);
@@ -2024,7 +2090,7 @@ const useAuditStore = create<AppState>((set, get) => {
             type: 'RESET_AUDIT', entityType: 'lieu', entityId: lieuToUpdate.id, entityLabel: lieuToUpdate.name,
             summary: `Audit Sol PMR réinitialisé — ${lieuToUpdate.name}`,
         });
-    },
+    }),
 
     handlePmrFloorAdhesivePhotoChange: async (adhesiveId, photo_base64) => {
         const { selectedModuleId } = get();
@@ -2214,7 +2280,7 @@ const useAuditStore = create<AppState>((set, get) => {
         });
     },
 
-    handleResetPlanQuartier: async () => {
+    handleResetPlanQuartier: () => _exclusive(async () => {
         const { selectedLieuId, selectedModuleId, lieux } = get();
         if (!selectedLieuId || !selectedModuleId) return;
 
@@ -2234,7 +2300,9 @@ const useAuditStore = create<AppState>((set, get) => {
         delete currentData.lastCheckedAt;
 
         await db.lieux.put(lieuToUpdate);
-        set({ lieux: newLieux });
+        // Seule la station réinitialisée est remplacée (B1 : jamais un
+        // instantané de tout le réseau réécrit par-dessus d'autres saisies).
+        _replaceLieuInState(lieuToUpdate);
         await _recordChanges(lieux.filter(l => l.id === selectedLieuId), [lieuToUpdate]);
 
         await saveHistoryEntry(
@@ -2247,7 +2315,7 @@ const useAuditStore = create<AppState>((set, get) => {
             type: 'RESET_AUDIT', entityType: 'lieu', entityId: lieuToUpdate.id, entityLabel: lieuToUpdate.name,
             summary: `${moduleToUpdate.name} réinitialisé — ${lieuToUpdate.name}`,
         });
-    },
+    }),
 
     handleCognitivePictogramStatusChange: async (pictogramId, status) => {
         const { selectedModuleId } = get();
@@ -2543,7 +2611,7 @@ const useAuditStore = create<AppState>((set, get) => {
         }
     },
 
-    handleResetCategory: async (category) => {
+    handleResetCategory: (category) => _exclusive(async () => {
         try {
             const categoryConfig = AUDIT_CATEGORIES.find(c => c.key === category);
             if (!categoryConfig) return;
@@ -2600,9 +2668,9 @@ const useAuditStore = create<AppState>((set, get) => {
             console.error(`Failed to reset category ${category}:`, error);
             throw error;
         }
-    },
+    }),
 
-    handleResetByModuleType: async (moduleType) => {
+    handleResetByModuleType: (moduleType) => _exclusive(async () => {
         try {
             // SNAPSHOT HISTORY
             const currentLieux = get().lieux;
@@ -2648,9 +2716,9 @@ const useAuditStore = create<AppState>((set, get) => {
             console.error(`Failed to reset module type ${moduleType}:`, error);
             throw error;
         }
-    },
+    }),
     
-    hardResetApplication: async () => {
+    hardResetApplication: () => _exclusive(async () => {
         try {
             // Sauvegarde automatique avant suppression totale de la base.
             await _backupBeforeReset('hard-reset');
@@ -2660,9 +2728,9 @@ const useAuditStore = create<AppState>((set, get) => {
             console.error("Failed to hard reset the application:", error);
             throw new Error("La réinitialisation forcée a échoué.");
         }
-    },
+    }),
     
-    handleResetAll: async () => {
+    handleResetAll: () => _exclusive(async () => {
         try {
             // Instantané capturé maintenant (avant effacement), écrit en
             // archive seulement après confirmation que le reset a réellement
@@ -2698,7 +2766,7 @@ const useAuditStore = create<AppState>((set, get) => {
             console.error("Failed to reset all data:", error);
             throw error;
         }
-    },
+    }),
 
     handleBuildExchangeExport: async (agentName) => {
         setLocalAgentName(agentName);
@@ -2713,7 +2781,7 @@ const useAuditStore = create<AppState>((set, get) => {
 
     handlePreviewExchange: (files) => previewExchangeFiles(files),
 
-    handleConsolidateExchange: async (files) => {
+    handleConsolidateExchange: (files) => _exclusive(async () => {
         // Sauvegarde complète préalable dès que l'import apporte du nouveau :
         // l'historique est conservé, mais l'état courant peut changer.
         const preview = await previewExchangeFiles(files);
@@ -2726,54 +2794,56 @@ const useAuditStore = create<AppState>((set, get) => {
             metadata: { fichiers: files.length, nouvelles: outcome.plan.added.length, connues: outcome.plan.alreadyKnown, misesAJour: outcome.apply.updated },
         });
         return outcome;
-    },
+    }),
 
     backupBeforeUpdate: async () => {
-        const PREVIOUS = 'tisseo-audit-pre-update-backup-key';
-        let previous: string | null = null;
-        try { previous = localStorage.getItem(PREVIOUS); } catch { /* ignore */ }
-        const key = await _backupBeforeReset('pre-update', { requireLocalCopy: true });
-        if (!key) return '';
-        // La nouvelle copie est vérifiée : la précédente sauvegarde de mise à
-        // jour (plus ancienne) peut être libérée — jamais avant.
-        try {
-            if (previous && previous !== key) localStorage.removeItem(previous);
-            localStorage.setItem(PREVIOUS, key);
-        } catch { /* ignore */ }
-        return key;
+        // Copie relue obligatoire (aucun téléchargement de repli) ; la
+        // rotation de la base de sauvegardes borne leur nombre — l'ancienne
+        // sauvegarde de mise à jour n'est plus supprimée à la main.
+        return _backupBeforeReset('pre-update', { requireLocalCopy: true });
     },
 
-    handleImportJsonData: async (jsonString: string) => {
+    handleImportJsonData: (jsonString: string, options: { sourceBackupId?: string } = {}) => _exclusive(async () => {
         try {
-            // Parsing + validation des deux formats (v1 lieux seuls / v2 complet).
-            // RÈGLE : un import au format ancien (sans signageReferences) ne touche
-            // JAMAIS au référentiel local — ni écrasement, ni régénération.
+            // 1. Parsing + validation COMPLÈTE (utils/importValidation.ts), formats
+            //    v1 (lieux seuls) et v2 (complet). RÈGLE : un import au format
+            //    ancien (sans signageReferences) ne touche JAMAIS au référentiel
+            //    local — ni écrasement, ni régénération.
             const payload = parseImportPayload(jsonString);
 
-            // Sauvegarde automatique des données actuelles avant remplacement par l'import.
-            await _backupBeforeReset('pre-import');
-            await applyImportPayload(payload);
-
-            // Un import v1 (antérieur à Plans de quartier) ne porte aucun
-            // module PLAN_QUARTIER — sans cette réconciliation immédiate,
-            // l'audit resterait invisible jusqu'au prochain rechargement
-            // complet, alors que rien n'est perdu (cf. reconcilePlanQuartier).
-            // Persistée séparément : applyImportPayload vient d'écrire
-            // payload.lieux tel quel, cette étape ne fait qu'y ajouter ce qui
-            // manquait, jamais une régénération complète.
+            // 2. Réconciliation et migrations EN MÉMOIRE, avant toute écriture :
+            //    une erreur ici laisse la base strictement intacte (auparavant,
+            //    elles s'exécutaient après le remplacement de la table lieux).
+            //    Un import v1 (antérieur à Plans de quartier) ne porte aucun
+            //    module PLAN_QUARTIER — ajouté ici (cf. reconcilePlanQuartier) ;
+            //    un ancien export peut porter la cote T1 83 x 100, corrigée ici.
             const pdqReconciled = await reconcilePlanQuartier(payload.lieux);
-            // Un ancien export peut porter la cote T1 83 x 100 : corrigée dès
-            // l'import plutôt qu'au prochain démarrage.
-            const t1DimensionsMigrated = migrateT1PlanQuartierDimensions(pdqReconciled.lieux);
-            const arenesT1 = migrateArenesT1PlanQuartier(pdqReconciled.lieux);
-            const arenesCognitive = migrateArenesCognitivePictograms(pdqReconciled.lieux);
-            const cognitiveAccessRenamed = migrateCognitivePictogramAccessNames(pdqReconciled.lieux);
-            if (pdqReconciled.changed || t1DimensionsMigrated || arenesT1.changed || arenesCognitive.changed || cognitiveAccessRenamed) await db.lieux.bulkPut(pdqReconciled.lieux);
+            const finalLieux = pdqReconciled.lieux;
+            migrateT1PlanQuartierDimensions(finalLieux);
+            const arenesT1 = migrateArenesT1PlanQuartier(finalLieux);
+            const arenesCognitive = migrateArenesCognitivePictograms(finalLieux);
+            migrateCognitivePictogramAccessNames(finalLieux);
+            const finalCheck = validateImportedLieux(finalLieux);
+            if (!finalCheck.ok) throw new Error(`Données invalides après mise à niveau. ${finalCheck.error}`);
+
+            // 3. Sauvegarde vérifiée des données actuelles, OBLIGATOIRE : sans
+            //    elle, rien n'est remplacé. La source d'une restauration est
+            //    protégée de la rotation — elle reste restaurable à l'identique.
+            const backupId = await _backupBeforeReset(options.sourceBackupId ? 'pre-restore' : 'pre-import', {
+                requireLocalCopy: true,
+                protectIds: options.sourceBackupId ? [options.sourceBackupId] : [],
+            });
+            if (!backupId) {
+                throw new Error("Import annulé : les données actuelles n'ont pas pu être sauvegardées (stockage plein ou indisponible). Aucune donnée n'a été modifiée. Exportez vos données (.json) puis réessayez.");
+            }
+
+            // 4. Écriture unique, dans une seule transaction (lieux + référentiel).
+            await applyImportPayload({ ...payload, lieux: finalLieux });
             await logArenesT1PlanQuartierMigration(arenesT1);
             await logArenesCognitiveMigration(arenesCognitive);
 
             set({
-                lieux: pdqReconciled.lieux,
+                lieux: finalLieux,
                 // Un import v2 remplace aussi signageReferences en base
                 // (applyImportPayload) — sans cette ligne, le store restait sur
                 // l'ancien référentiel jusqu'au prochain rechargement complet,
@@ -2786,16 +2856,26 @@ const useAuditStore = create<AppState>((set, get) => {
             });
             await logEvent({
                 type: 'IMPORT',
-                summary: `Import d'une sauvegarde — ${payload.lieux.length} lieu${payload.lieux.length > 1 ? 'x' : ''}`,
+                summary: options.sourceBackupId
+                    ? `Restauration d'une sauvegarde automatique — ${finalLieux.length} lieu${finalLieux.length > 1 ? 'x' : ''}`
+                    : `Import d'une sauvegarde — ${finalLieux.length} lieu${finalLieux.length > 1 ? 'x' : ''}`,
                 metadata: {
-                    lieux: payload.lieux.length,
+                    lieux: finalLieux.length,
                     referentiel: payload.signageReferences !== undefined,
+                    sauvegardePrealable: backupId,
+                    ...(options.sourceBackupId ? { source: options.sourceBackupId } : {}),
                 },
             });
         } catch (error) {
             console.error("Échec de l'importation :", error);
             throw error;
         }
+    }),
+
+    handleRestoreBackup: async (backupId: string) => {
+        const json = await readBackupJson(backupId);
+        if (!json) throw new Error('Sauvegarde introuvable : elle a peut-être été supprimée.');
+        await get().handleImportJsonData(json, { sourceBackupId: backupId });
     },
 }});
 

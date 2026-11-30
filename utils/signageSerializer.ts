@@ -18,6 +18,7 @@
 
 import { Lieu, SignageReference } from '../types';
 import { db } from '../db';
+import { validateImportedLieux } from './importValidation';
 
 export interface FullExportPayload {
     exportDate: string;
@@ -103,6 +104,11 @@ export const parseImportPayload = (jsonString: string): ParsedImportPayload => {
     }
 
     const lieux = (raw && raw.data && Array.isArray(raw.data)) ? raw.data : raw;
+    // Validation complète (B2) : fichier vide, module null, données d'audit
+    // absentes ou collection mal formée sont refusés ICI, avant toute
+    // écriture — jamais découverts après coup au démarrage suivant.
+    const structure = validateImportedLieux(lieux);
+    if (!structure.ok) throw new Error(`Données invalides. ${structure.error}`);
     if (!validateLieuxData(lieux)) throw new Error('Données invalides.');
 
     // Format ancien (v1) : pas de clé signageReferences → le référentiel

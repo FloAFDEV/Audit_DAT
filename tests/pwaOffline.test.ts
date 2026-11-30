@@ -4,8 +4,8 @@
 // dans un vrai navigateur : scripts/pwa-e2e.cjs).
 //  - état hors connexion : installation réussie / échouée / mise à jour ;
 //  - saisie non enregistrée : bloque une mise à jour ;
-//  - sauvegarde avant mise à jour : jamais réussie sans relecture, ne
-//    libère l'ancienne qu'après succès ;
+//  - sauvegarde avant mise à jour : jamais réussie sans relecture, jamais
+//    au détriment de la précédente (base de sauvegardes, utils/backups.ts) ;
 //  - montée de version Dexie avec une connexion ouverte : l'ancienne est
 //    fermée et signalée, aucune donnée perdue, aucune suppression.
 // =================================================================
@@ -15,6 +15,7 @@ import { db, createAuditDb } from '../db';
 import useAuditStore from '../store';
 import { getPwaState, setPwaState, trackInstallingWorker, watchDatabaseVersions } from '../utils/pwa/pwaState';
 import { unsavedInputReason } from '../utils/pwa/unsavedInput';
+import { backupDb, latestBackup, readBackupJson } from '../utils/backups';
 
 const resetState = () => setPwaState({ offline: 'installing', offlineError: undefined, updateAvailable: false, dbClosedByNewerVersion: false, dbUpgradeBlocked: false });
 
@@ -79,28 +80,34 @@ describe('saisie non enregistrée', () => {
 describe('sauvegarde avant mise à jour', () => {
     beforeEach(async () => {
         localStorage.clear();
+        await backupDb.meta.clear();
+        await backupDb.contents.clear();
         await db.lieux.clear();
         await db.lieux.put({ id: 'lieu-bk', name: 'Station Sauvegarde', modules: [] });
     });
 
-    it('copie relue ; la précédente sauvegarde de mise à jour n’est libérée qu’après succès', async () => {
+    it('copie relue ; contenu identique non dupliqué ; nouvelle copie dès que les données changent', async () => {
         const first = await useAuditStore.getState().backupBeforeUpdate();
         expect(first).not.toBe('');
-        expect(JSON.parse(localStorage.getItem(first)!).data.map((l: { id: string }) => l.id)).toEqual(['lieu-bk']);
-        await new Promise(r => setTimeout(r, 2));
+        expect(JSON.parse((await readBackupJson(first))!).data.map((l: { id: string }) => l.id)).toEqual(['lieu-bk']);
+        // Données inchangées : la même sauvegarde sert (la rotation ne tourne pas pour rien).
+        expect(await useAuditStore.getState().backupBeforeUpdate()).toBe(first);
+        await db.lieux.put({ id: 'lieu-bk', name: 'Station Sauvegarde (modifiée)', modules: [] });
         const second = await useAuditStore.getState().backupBeforeUpdate();
         expect(second).not.toBe(first);
-        expect(localStorage.getItem(first)).toBeNull();
-        expect(localStorage.getItem(second)).not.toBeNull();
+        expect(await readBackupJson(first)).toBeTruthy();
+        expect(JSON.parse((await readBackupJson(second))!).scope).toBe('pre-update');
     });
 
     it('stockage plein : échec explicite (\'\'), ancienne sauvegarde conservée, données intactes', async () => {
         const kept = await useAuditStore.getState().backupBeforeUpdate();
-        const spy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError'); });
+        await db.lieux.put({ id: 'lieu-bk', name: 'Station Sauvegarde', modules: [], comment: 'changé' } as never);
+        const spy = vi.spyOn(backupDb.contents, 'put').mockRejectedValue(new Error('QuotaExceededError'));
         const result = await useAuditStore.getState().backupBeforeUpdate();
         spy.mockRestore();
         expect(result).toBe('');
-        expect(localStorage.getItem(kept)).not.toBeNull();
+        expect(await readBackupJson(kept)).toBeTruthy();
+        expect((await latestBackup())?.id).toBe(kept);
         expect((await db.lieux.get('lieu-bk'))?.name).toBe('Station Sauvegarde');
     });
 });
