@@ -134,3 +134,39 @@ describe('cockpit Plans de quartier — audit PDQ vs recensement T1', () => {
         expect(meett.filter(p => p.isDefect)).toHaveLength(1);
     });
 });
+
+describe('export CSV « Plans de quartier » — plans T1 inclus', () => {
+    it('modules Plans de quartier + 51 plans T1, rien d\'autre ; données d\'origine intactes', async () => {
+        const { lieuxForPlanQuartierExport } = await import('../utils/cockpit/signaletiquePlansQuartier');
+        const { buildLieuxCsvContent } = await import('../utils/csvExporter');
+        const lieux = await generateInitialLieuxDataAsync();
+        const before = JSON.stringify(lieux);
+        const exported = lieuxForPlanQuartierExport(lieux);
+        expect(JSON.stringify(lieux)).toBe(before);
+
+        const sigModules = exported.flatMap(l => l.modules.filter(m => m.type === AuditModuleType.SIGNALETIQUE));
+        expect(sigModules.every(m => m.line === 'TRAM')).toBe(true);
+        const sigPlans = sigModules.flatMap(m => (m.data as ModeData).stations)
+            .flatMap(s => [...s.signaletique!.planQuartier.meett, ...s.signaletique!.planQuartier.pdj]);
+        expect(sigPlans).toHaveLength(collectSignaletiquePlansQuartier(lieux).length);
+        expect(exported.flatMap(l => l.modules).every(m => m.type === AuditModuleType.PLAN_QUARTIER || m.type === AuditModuleType.SIGNALETIQUE)).toBe(true);
+        const pdqModules = lieux.flatMap(l => l.modules).filter(m => m.type === AuditModuleType.PLAN_QUARTIER).length;
+        expect(exported.flatMap(l => l.modules).filter(m => m.type === AuditModuleType.PLAN_QUARTIER)).toHaveLength(pdqModules);
+
+        const csv = buildLieuxCsvContent(exported, buildSignageReferencesSeed())!;
+        const t1Rows = csv.split('\n').filter(r => /Plan Quartier/.test(r));
+        expect(t1Rows).toHaveLength(51);
+        expect(csv).not.toMatch(/Totem|BIV|Bandeau Station|Plan Réseau|HAP/);
+    });
+
+    it('plan T1 « non installé » exclu (même règle que le total de la Synthèse)', async () => {
+        const { lieuxForPlanQuartierExport } = await import('../utils/cockpit/signaletiquePlansQuartier');
+        const lieux = await generateInitialLieuxDataAsync();
+        t1Sig(lieux, 'Palais de Justice').planQuartier.meett[0].status = EquipmentStatusType.NOT_APPLICABLE;
+        const count = lieuxForPlanQuartierExport(lieux)
+            .flatMap(l => l.modules.filter(m => m.type === AuditModuleType.SIGNALETIQUE))
+            .flatMap(m => (m.data as ModeData).stations)
+            .reduce((n, s) => n + s.signaletique!.planQuartier.meett.length + s.signaletique!.planQuartier.pdj.length, 0);
+        expect(count).toBe(50);
+    });
+});

@@ -17,7 +17,7 @@
 // par plan physique et par direction ; dimension propre au module (jamais
 // assimilée à une autre ligne).
 // =================================================================
-import { AuditModuleType, EquipmentStatusType, Lieu } from '../../types';
+import { AuditModuleType, EquipmentStatusType, Lieu, ModeData, PlanQuartierStatus, SignaletiqueData } from '../../types';
 import { readStationEquipmentModule } from './stationEquipmentReader';
 import { isModuleInCurrentScope } from '../moduleScope';
 import { isDefect } from './signaletiqueStationIndex';
@@ -66,3 +66,30 @@ export const summarizeSignaletiqueCensus = (plans: SignaletiquePlanQuartier[]): 
     total: plans.length,
     defects: plans.filter(p => p.isDefect).length,
 });
+
+/** Export CSV « Plans de quartier » (menu Exporter → par type de module) :
+ *  les modules Plans de quartier, plus les plans audités dans Équipements
+ *  Station (T1) — même périmètre que collectSignaletiquePlansQuartier, donc
+ *  que le total Plans de quartier de la Synthèse. Copie profonde : chaque
+ *  module Équipements Station n'y garde que ses plans de quartier ; les
+ *  données d'origine ne sont jamais modifiées. */
+export const lieuxForPlanQuartierExport = (lieux: Lieu[]): Lieu[] => {
+    const copy: Lieu[] = JSON.parse(JSON.stringify(lieux));
+    return copy.flatMap(lieu => {
+        const modules = lieu.modules.flatMap(module => {
+            if (module.type === AuditModuleType.PLAN_QUARTIER) return [module];
+            if (module.type !== AuditModuleType.SIGNALETIQUE || !isModuleInCurrentScope(module)) return [];
+            const data = module.data as ModeData;
+            const stations = (data.stations ?? []).flatMap(station => {
+                const plans = station.signaletique?.planQuartier;
+                if (!plans || !isModuleInCurrentScope(station)) return [];
+                const keep = (list: PlanQuartierStatus[] = []) => list.filter(p => p.status !== EquipmentStatusType.NOT_APPLICABLE);
+                const planQuartier = { meett: keep(plans.meett), pdj: keep(plans.pdj) };
+                if (planQuartier.meett.length + planQuartier.pdj.length === 0) return [];
+                return [{ ...station, signaletique: { planQuartier } as SignaletiqueData }];
+            });
+            return stations.length > 0 ? [{ ...module, data: { ...data, stations } }] : [];
+        });
+        return modules.length > 0 ? [{ ...lieu, modules }] : [];
+    });
+};
