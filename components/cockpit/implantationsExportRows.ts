@@ -16,10 +16,12 @@ import { ImplantationExportRow, SyntheseExportRow } from '../../utils/cockpit/im
 import { PoseRow, poseVisualPath } from '../../utils/cockpit/poseExport';
 import { CognitivePictogramPoseItem } from '../../utils/cockpit/cognitivePictogramSummary';
 import { PmrFloorPoseItem, PMR_FLOOR_DIMENSIONS } from '../../utils/cockpit/pmrFloorPose';
+import { StationEquipmentItem } from '../../utils/cockpit/stationEquipment';
+import { T1_PLAN_QUARTIER_ELEMENT_ID } from '../../utils/cockpit/familyElements';
 import { getReferenceVisualUrl } from '../../data/referenceVisuals';
 import { getCognitivePictogramVisualUrl } from '../../data/cognitivePictogramVisuals';
 import {
-    compareLines, displayReferenceName, exportZoneLabel, fieldDesignation, formatDimensions, validatorTypeLabel,
+    compareLines, displayReferenceName, exportZoneLabel, fieldDesignation, formatDimensions, formatDimensionText, validatorTypeLabel,
 } from './labels';
 
 export interface ImplantationLineSheet {
@@ -99,6 +101,47 @@ const FAMILY_LABELS: Record<SignageReference['auditType'], string> = {
 };
 
 export const COGNITIVE_POSE_FAMILY = 'Pictogramme cognitif';
+export const T1_PLAN_QUARTIER_DESIGNATION = 'Plan de quartier T1';
+const T1_PLAN_QUARTIER_EQUIPMENT = 'Équipements station';
+
+const t1PlanLocation = (p: StationEquipmentItem) =>
+    [p.direction, p.rank ? `n° ${p.rank}` : ''].filter(Boolean).join(' — ');
+
+/** Plans de quartier T1 (Équipements station) dans l'export Excel : lignes
+ *  ajoutées à l'onglet de leur ligne (créé si absent) et quantités par
+ *  dimension et par ligne dans la Synthèse. Aucune référence catalogue
+ *  inventée (colonne Référence vide). */
+export const withT1PlansQuartier = (
+    sheets: ImplantationLineSheet[], synthese: SyntheseExportRow[], plans: StationEquipmentItem[],
+): { sheets: ImplantationLineSheet[]; synthese: SyntheseExportRow[] } => {
+    if (plans.length === 0) return { sheets, synthese };
+    const out = sheets.map(s => ({ ...s, rows: [...s.rows] }));
+    const extraSynthese = new Map<string, SyntheseExportRow>();
+    for (const line of [...new Set(plans.map(p => p.line))].sort(compareLines)) {
+        const linePlans = sortByPhysicalStationOrder(line, plans.filter(p => p.line === line), p => p.lieuName);
+        let sheet = out.find(s => s.line === line);
+        if (!sheet) {
+            sheet = { line, sheetName: line === 'P+R' ? 'P+R' : `Ligne ${line}`, items: [], rows: [] };
+            out.push(sheet);
+        }
+        for (const p of linePlans) {
+            const dimensions = formatDimensionText(p.dimensions);
+            sheet.rows.push({
+                station: p.lieuName, context: t1PlanLocation(p), equipment: T1_PLAN_QUARTIER_EQUIPMENT, validatorType: '',
+                reference: '', designation: T1_PLAN_QUARTIER_DESIGNATION, catalogDesignation: `${T1_PLAN_QUARTIER_DESIGNATION} (Équipements station)`,
+                zoneLabel: '', dimensions, quantity: 1,
+            });
+            const key = `${line}|${dimensions}`;
+            const row = extraSynthese.get(key) ?? {
+                reference: '', designation: T1_PLAN_QUARTIER_DESIGNATION, catalogDesignation: `${T1_PLAN_QUARTIER_DESIGNATION} (Équipements station)`,
+                dimensions, line, count: 0,
+            };
+            row.count += 1;
+            extraSynthese.set(key, row);
+        }
+    }
+    return { sheets: out.sort((a, b) => compareLines(a.line, b.line)), synthese: [...synthese, ...extraSynthese.values()] };
+};
 export const PMR_FLOOR_POSE_FAMILY = 'Adhésif PMR au sol';
 
 /** Lignes du CSV de pose : les implantations dans l'ordre exact des onglets
@@ -110,6 +153,7 @@ export const buildPoseRows = (
     refById: Map<string, SignageReference>,
     cognitive: CognitivePictogramPoseItem[] = [],
     pmrFloor: PmrFloorPoseItem[] = [],
+    t1PlansQuartier: StationEquipmentItem[] = [],
 ): PoseRow[] => {
     const implantationRowsByLine = new Map<string, PoseRow[]>();
     for (const sheet of sheets) {
@@ -131,9 +175,23 @@ export const buildPoseRows = (
             };
         }));
     }
-    const lines = [...new Set([...sheets.map(s => s.line), ...cognitive.map(c => c.line), ...pmrFloor.map(p => p.line)])].sort(compareLines);
+    const lines = [...new Set([...sheets.map(s => s.line), ...cognitive.map(c => c.line), ...pmrFloor.map(p => p.line), ...t1PlansQuartier.map(p => p.line)])].sort(compareLines);
     return lines.flatMap(line => [
         ...(implantationRowsByLine.get(line) ?? []),
+        ...sortByPhysicalStationOrder(line, t1PlansQuartier.filter(p => p.line === line), p => p.lieuName)
+            .map((p): PoseRow => ({
+                line,
+                station: p.lieuName,
+                family: FAMILY_LABELS.PDQ,
+                equipment: T1_PLAN_QUARTIER_EQUIPMENT,
+                location: t1PlanLocation(p),
+                zone: '',
+                reference: '',
+                designation: T1_PLAN_QUARTIER_DESIGNATION,
+                dimensions: formatDimensionText(p.dimensions),
+                quantity: 1,
+                visual: poseVisualPath(getReferenceVisualUrl(T1_PLAN_QUARTIER_ELEMENT_ID)),
+            })),
         ...sortByPhysicalStationOrder(line, cognitive.filter(c => c.line === line), c => c.lieuName)
             .map((c): PoseRow => ({
                 line,

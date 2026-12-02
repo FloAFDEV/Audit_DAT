@@ -1,7 +1,8 @@
 // tests/stationEquipment.test.ts
 // Référentiel → Équipements station (consultation seule) : emplacements =
 // lignes de l'Inventaire détaillé, quantité prévue jamais confondue avec la
-// présence constatée, Aéroport Express signalé en préparation, hors exports.
+// présence constatée, Aéroport Express signalé en préparation, hors exports
+// (sauf plans de quartier T1, exportés avec les Plans de quartier).
 import { describe, it, expect, beforeAll } from 'vitest';
 import { generateInitialLieuxDataAsync } from '../data/builder';
 import { buildSignageReferencesSeed } from '../data/signage_seed';
@@ -10,7 +11,8 @@ import { collectSignaletiquePlansQuartier } from '../utils/cockpit/signaletiqueP
 import {
     stationEquipmentItems, stationEquipmentPresence, STATION_EQUIPMENT_ROW_IDS, StationEquipmentKind,
 } from '../utils/cockpit/stationEquipment';
-import { buildStationEquipmentElements, isSelectableFamily, selectFamilyPose } from '../utils/cockpit/familyElements';
+import { buildStationEquipmentElements, isSelectableFamily, isSelectableElement, elementMatchesFamily, selectFamilyPose, T1_PLAN_QUARTIER_ELEMENT_ID } from '../utils/cockpit/familyElements';
+import { buildPoseRows, withT1PlansQuartier } from '../components/cockpit/implantationsExportRows';
 import { pmrFloorPoseItems } from '../utils/cockpit/pmrFloorPose';
 import { cognitivePictogramPoseItems } from '../utils/cockpit/cognitivePictogramSummary';
 import { AuditModuleType, EquipmentStatusType, Lieu, ModeData } from '../types';
@@ -82,29 +84,32 @@ describe('Équipements station — présence constatée ≠ quantité prévue', 
     });
 });
 
-describe('Équipements station — hors exports', () => {
-    it('jamais sélectionnables, jamais dans le CSV de pose', () => {
+describe('Équipements station — hors exports, sauf plans de quartier T1', () => {
+    it('jamais sélectionnables ni dans le CSV de pose ; seuls les plans T1 suivent les Plans de quartier', () => {
         expect(isSelectableFamily('SIG')).toBe(false);
-        const pose = selectFamilyPose(new Set(Object.values(STATION_EQUIPMENT_ROW_IDS)), pmrFloorPoseItems(lieux), cognitivePictogramPoseItems(lieux));
-        expect(pose).toEqual({ pmrFloor: [], cognitive: [] });
+        const all = stationEquipmentItems(lieux);
+        const elements = buildStationEquipmentElements(computeAdhesiveInventory(lieux, buildSignageReferencesSeed()), all);
+        expect(elements.filter(isSelectableElement).map(e => e.id)).toEqual([T1_PLAN_QUARTIER_ELEMENT_ID]);
+        expect(elements.filter(e => elementMatchesFamily(e, 'PDQ')).map(e => e.id)).toEqual([T1_PLAN_QUARTIER_ELEMENT_ID]);
+        const pose = selectFamilyPose(new Set(Object.values(STATION_EQUIPMENT_ROW_IDS)), pmrFloorPoseItems(lieux), cognitivePictogramPoseItems(lieux), all);
+        expect(pose.pmrFloor).toEqual([]);
+        expect(pose.cognitive).toEqual([]);
+        expect(pose.t1PlansQuartier.every(p => p.kind === 'planQuartierTram')).toBe(true);
+        // Même périmètre que le total Plans de quartier de la Synthèse.
+        expect(pose.t1PlansQuartier).toHaveLength(collectSignaletiquePlansQuartier(lieux).length);
+        const none = selectFamilyPose(new Set([STATION_EQUIPMENT_ROW_IDS.totem]), [], [], all);
+        expect(none.t1PlansQuartier).toEqual([]);
     });
-});
 
-describe('Équipements station — stations futures', () => {
-    it('modules futurs (Blagnac côté T1) consultables, jamais additionnés aux quantités', async () => {
-        const { futureStationEquipmentItems } = await import('../utils/cockpit/stationEquipment');
-        const future = futureStationEquipmentItems(lieux);
-        expect(future.length).toBeGreaterThan(0);
-        expect(future.every(i => !i.inService && i.line === 'TRAM')).toBe(true);
-        expect([...new Set(future.map(i => i.stationName))]).toEqual(['Blagnac']);
-        expect(new Set(future.map(i => i.kind))).toEqual(new Set(['totem', 'bandeau', 'biv', 'planReseau', 'planQuartierTram', 'hap']));
-        const counted = stationEquipmentItems(lieux);
-        expect(counted.some(i => i.stationName === 'Blagnac' && i.line === 'TRAM')).toBe(false);
-        const elements = buildStationEquipmentElements(computeAdhesiveInventory(lieux, buildSignageReferencesSeed()), counted, future);
-        const totem = elements.find(e => e.id === 'sign-totem')!;
-        expect(totem.quantity).toBe(inventoryQty(lieux, 'sign-totem'));
-        expect(totem.futureCount).toBe(future.filter(i => i.kind === 'totem').length);
-        expect(totem.inPreparationByLine).toEqual({ AEROPORT: counted.filter(i => i.kind === 'totem' && !i.inService).length });
-        expect(totem.inService! + Object.values(totem.inPreparationByLine!).reduce((a, b) => a + b, 0)).toBe(totem.quantity);
+    it('plans T1 dans le CSV de pose et l\'export Excel (onglet Ligne TRAM + Synthèse), sans référence inventée', () => {
+        const plans = selectFamilyPose(new Set([T1_PLAN_QUARTIER_ELEMENT_ID]), [], [], stationEquipmentItems(lieux)).t1PlansQuartier;
+        const rows = buildPoseRows([], new Map(), [], [], plans);
+        expect(rows).toHaveLength(51);
+        expect(rows.every(r => r.line === 'TRAM' && r.family === 'Plan de quartier' && r.reference === '' && r.dimensions === '80 × 100 cm')).toBe(true);
+        const { sheets, synthese } = withT1PlansQuartier([], [], plans);
+        expect(sheets.map(s => s.sheetName)).toEqual(['Ligne TRAM']);
+        expect(sheets[0].rows).toHaveLength(51);
+        expect(synthese).toEqual([expect.objectContaining({ line: 'TRAM', count: 51, reference: '', dimensions: '80 × 100 cm' })]);
+        expect(withT1PlansQuartier([], [], [])).toEqual({ sheets: [], synthese: [] });
     });
 });
