@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import useAuditStore from '../store';
 import { Lieu, AuditCategory, AuditModuleType, AuditModule, DAT, Equipment, ECA, AuditCategoryConfig, Station } from '../types';
 import { getLieuxForCategory } from '../data/builder';
+import { lieuxForPlanQuartierExport } from '../utils/cockpit/signaletiquePlansQuartier';
 import { AUDIT_CATEGORIES, AUDIT_MODULES_CONFIG } from '../data/config';
 import { exportLieuxToCsv, exportLieuxToJson, generateAndDownloadIcsFile, calculateInitialReminderDate, slugify } from '../utils/csvExporter';
 import { showPromiseToast, showSuccessToast, showErrorToast, showInfoToast } from '../components/ToastManager';
@@ -105,10 +106,13 @@ export const useAppHandlers = () => {
     };
 
     const handleExportByModuleType = (moduleType: AuditModuleType) => {
-        const filteredLieux = JSON.parse(JSON.stringify(store.lieux)).map((lieu: Lieu) => {
-            lieu.modules = lieu.modules.filter(m => m.type === moduleType);
-            return lieu;
-        }).filter((lieu: Lieu) => lieu.modules.length > 0);
+        // Plans de quartier : y compris ceux audités dans Équipements Station (T1).
+        const filteredLieux = moduleType === AuditModuleType.PLAN_QUARTIER
+            ? lieuxForPlanQuartierExport(store.lieux)
+            : JSON.parse(JSON.stringify(store.lieux)).map((lieu: Lieu) => {
+                lieu.modules = lieu.modules.filter(m => m.type === moduleType);
+                return lieu;
+            }).filter((lieu: Lieu) => lieu.modules.length > 0);
         
         const moduleConfig = AUDIT_MODULES_CONFIG.find(m => m.type === moduleType);
         const moduleLabel = moduleConfig?.label || moduleType;
