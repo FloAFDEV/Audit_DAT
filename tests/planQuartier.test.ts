@@ -49,10 +49,10 @@ describe('data/builder.ts — createPlanQuartierModule', () => {
 });
 
 describe('data/signage_seed.ts — catalogue Plans de quartier', () => {
-    it('fournit exactement 5 modèles figés, dimensions 78cm (jamais 80cm)', () => {
+    it('fournit exactement 6 modèles figés, dimensions 78cm (jamais 80cm)', () => {
         const seed = buildSignageReferencesSeed();
         const pdq = seed.filter(r => r.auditType === 'PDQ');
-        expect(pdq.map(r => r.id).sort()).toEqual(['pdq-78x100', 'pdq-78x120', 'pdq-78x120-dibond', 'pdq-adhesif', 'pem3d-120x80']);
+        expect(pdq.map(r => r.id).sort()).toEqual(['pdq-78x100', 'pdq-78x120', 'pdq-78x120-dibond', 'pdq-adhesif', 'pdq-vitrophanie', 'pem3d-120x80']);
 
         const model78x100 = pdq.find(r => r.id === 'pdq-78x100')!;
         expect(model78x100.dimensions).toEqual({ width: 78, height: 100, unit: 'cm' });
@@ -81,7 +81,7 @@ describe('db.ts — migration V17 (référentiel Plans de quartier)', () => {
         // base neuve contient déjà les 4 ids via buildSignageReferencesSeed()
         // (testé ci-dessus) — pas de test Dexie séparé nécessaire ici.
         const seed = buildSignageReferencesSeed();
-        expect(seed.filter(r => r.auditType === 'PDQ')).toHaveLength(5);
+        expect(seed.filter(r => r.auditType === 'PDQ')).toHaveLength(6);
     });
 });
 
@@ -365,16 +365,16 @@ describe('utils/cockpit/patrimoineIndex.ts — agrégation Plans de quartier', (
 
     it('resolveReferencesForEquipment accepte désormais PDQ', () => {
         const pdqRefs = resolveReferencesForEquipment(REFERENCES, 'PDQ');
-        expect(pdqRefs.map(r => r.id).sort()).toEqual(['pdq-78x100', 'pdq-78x120', 'pdq-78x120-dibond', 'pdq-adhesif', 'pem3d-120x80']);
+        expect(pdqRefs.map(r => r.id).sort()).toEqual(['pdq-78x100', 'pdq-78x120', 'pdq-78x120-dibond', 'pdq-adhesif', 'pdq-vitrophanie', 'pem3d-120x80']);
     });
 
     it("le total réseau suit les occurrences RÉELLEMENT recensées, jamais un attendu théorique", () => {
         // Phase de recensement : l'Aperçu doit afficher ce qui est connu à
         // l'instant T, et grandir au fil des passages terrain — jamais un
-        // total dérivé du catalogue (5 modèles) ni un faux zéro.
+        // total dérivé du catalogue (6 modèles) ni un faux zéro.
         const totalFromIndex = (lieu: Lieu) => {
             const index = buildPatrimoineIndex([lieu], REFERENCES);
-            return ['pdq-78x100', 'pdq-78x120', 'pdq-78x120-dibond', 'pdq-adhesif', 'pem3d-120x80']
+            return ['pdq-78x100', 'pdq-78x120', 'pdq-78x120-dibond', 'pdq-adhesif', 'pdq-vitrophanie', 'pem3d-120x80']
                 .reduce((sum, id) => sum + (index.byReference.get(id)?.installedCount ?? 0), 0);
         };
 
@@ -503,10 +503,10 @@ describe('store.ts::handleImportJsonData — réconciliation immédiate des Plan
         const persisted = await db.lieux.get(stCyprien!.id);
         expect(persisted?.modules.some(m => m.type === AuditModuleType.PLAN_QUARTIER)).toBe(true);
 
-        // Le référentiel local (5 modèles PDQ) reste strictement intact —
+        // Le référentiel local (6 modèles PDQ) reste strictement intact —
         // un import v1 ne le touche jamais.
         const pdqRefs = (await db.signageReferences.toArray()).filter(r => r.auditType === 'PDQ');
-        expect(pdqRefs).toHaveLength(5);
+        expect(pdqRefs).toHaveLength(6);
     }, 20000);
 
     it("un import v2 récent (modules PDQ déjà présents) ne duplique rien", async () => {
@@ -688,7 +688,9 @@ describe('store.ts — plans de quartier des caisses automatiques de P+R', () =>
 
         // Le plan de la caisse est compté UNE fois, sous son modèle PDQ.
         expect(index.byReference.get('adca12')?.installedCount ?? 0).toBe(0);
-        expect(index.byReference.get('pdq-adhesif')?.installedCount).toBe(15);
+        // 15 adhésifs avant reclassement des 4 vitrines d'agence (vitrophanie).
+        expect(index.byReference.get('pdq-adhesif')?.installedCount).toBe(11);
+        expect(index.byReference.get('pdq-vitrophanie')?.installedCount).toBe(4);
         // Le dos gris reste une pièce comptée pour elle-même.
         expect(index.byReference.get('adca13')?.installedCount).toBe(10);
 
@@ -699,7 +701,7 @@ describe('store.ts — plans de quartier des caisses automatiques de P+R', () =>
         expect(index.byReference.get('pdq-78x120')?.installedCount).toBe(14);
         expect(index.byReference.get('pdq-78x120-dibond')?.installedCount).toBe(2);
         expect(index.byReference.get('pem3d-120x80')?.installedCount).toBe(10);
-        const pdqTotal = ['pdq-78x100', 'pdq-78x120', 'pdq-adhesif', 'pdq-78x120-dibond', 'pem3d-120x80']
+        const pdqTotal = ['pdq-78x100', 'pdq-78x120', 'pdq-adhesif', 'pdq-vitrophanie', 'pdq-78x120-dibond', 'pem3d-120x80']
             .reduce((sum, id) => sum + (index.byReference.get(id)?.installedCount ?? 0), 0);
         expect(pdqTotal).toBe(93);
     });

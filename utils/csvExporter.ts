@@ -250,6 +250,7 @@ const PDQ_MODEL_DESCRIPTIONS: Record<string, string> = {
     'pdq-78x120': 'Plan de quartier (avec header et footer) | 78x120cm | Plastifié',
     'pdq-78x120-dibond': 'Plan de quartier (avec header et footer) | 78x120cm | Dibond, sur grillage',
     'pdq-adhesif': 'Plan de quartier (adhésif) | 78x120cm | Adhésif',
+    'pdq-vitrophanie': 'Plan de quartier 78×120 (vitrophanie + plastification) | 78x120cm | Vitrophanie recto verso, plastifiée',
     'pem3d-120x80': 'PEM 3D | 120x80cm | Dibond',
 };
 

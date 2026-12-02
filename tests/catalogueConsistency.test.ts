@@ -32,7 +32,7 @@ const staticCatalogue = () => {
 };
 
 describe('catalogue statique ↔ seed', () => {
-    it('mêmes identifiants, noms, familles et désactivations ; 39 historiques + 5 plans de quartier = 44', () => {
+    it('mêmes identifiants, noms, familles et désactivations ; 39 historiques + 6 plans de quartier = 45', () => {
         const catalogue = staticCatalogue();
         const historical = SEED.filter(r => r.auditType !== 'PDQ');
         expect(catalogue.size).toBe(39);
@@ -41,8 +41,8 @@ describe('catalogue statique ↔ seed', () => {
             const c = catalogue.get(r.id)!;
             expect([r.id, r.name, r.auditType, !!r.isDisabled]).toEqual([r.id, c.name, c.family, !!c.isDisabled]);
         }
-        expect(SEED.filter(r => r.auditType === 'PDQ')).toHaveLength(5);
-        expect(SEED).toHaveLength(44);
+        expect(SEED.filter(r => r.auditType === 'PDQ')).toHaveLength(6);
+        expect(SEED).toHaveLength(45);
     });
 
     it('identifiants uniques ; liens sameAs / pairedWith résolus et réciproques ; règles de désactivation tenues', () => {

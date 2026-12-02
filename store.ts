@@ -10,6 +10,7 @@ import { LINE_A_STATIONS, LINE_B_STATIONS } from './data/stations';
 import { getInitialSignaletiqueData, STATION_EQUIPMENT_DIMENSIONS } from './data/signaletique_config';
 import { ADHESIVES, getEcaAdhesiveOccurrences, getEquipmentAdhesives, getDatAdhesivesForLine, isDatAdhesiveInScope } from './data/adhesives';
 import { AUDIT_CATEGORIES } from './data/config';
+import { buildSignageReferencesSeed } from './data/signage_seed';
 import { PLAN_QUARTIER_INITIAL_INVENTORY, PLAN_QUARTIER_INITIAL_STATUS } from './data/planQuartierInitialInventory';
 import { v4 as uuidv4 } from 'uuid';
 import { buildFullExportPayload, parseImportPayload, applyImportPayload } from './utils/signageSerializer';
@@ -480,6 +481,39 @@ const seedPlanQuartierInitialInventory = (lieux: Lieu[]): boolean => {
     return changed;
 };
 
+/** Plans de quartier des vitrines d'agence commerciale : vitrophanie
+ *  (adhésif sur la vitrine, impression recto verso, plastification), et non
+ *  l'adhésif simple sous lequel ils avaient été semés. Reclassement SUR
+ *  PLACE du seul modelId : même occurrence (id, statut, historique,
+ *  commentaire, photos), aucune création ni suppression. Limité aux 4
+ *  agences et à l'emplacement « Agence commerciale » ; idempotent. Appelé
+ *  avant le semis de l'inventaire (sinon celui-ci ajouterait un doublon). */
+export const PDQ_AGENCE_VITROPHANIE_MODEL_ID = 'pdq-vitrophanie';
+const PDQ_AGENCE_STATIONS = new Set(['A|Basso Cambo', 'A|Jean-Jaurès', 'A|Arènes', 'AEROPORT|Aéroport Toulouse Blagnac']);
+export const migrateAgencePlanQuartierVitrophanie = (lieux: Lieu[]): boolean => {
+    let changed = false;
+    for (const module of lieux.flatMap(l => l.modules)) {
+        if (module.type !== AuditModuleType.PLAN_QUARTIER) continue;
+        const data = module.data as PlanQuartierData;
+        if (!PDQ_AGENCE_STATIONS.has(`${module.line}|${data.stationName}`)) continue;
+        for (const occ of data.occurrences ?? []) {
+            if (occ.modelId === 'pdq-adhesif' && occ.location === 'Agence commerciale') {
+                occ.modelId = PDQ_AGENCE_VITROPHANIE_MODEL_ID;
+                changed = true;
+            }
+        }
+    }
+    return changed;
+};
+
+/** Sauvegarde v2 antérieure au modèle vitrophanie : son référentiel ne le
+ *  porte pas — ajouté depuis le seed (jamais un autre modèle touché). */
+export const withPdqVitrophanieReference = (references: SignageReference[]): SignageReference[] => {
+    if (references.some(r => r.id === PDQ_AGENCE_VITROPHANIE_MODEL_ID)) return references;
+    const fresh = buildSignageReferencesSeed().find(r => r.id === PDQ_AGENCE_VITROPHANIE_MODEL_ID);
+    return fresh ? [...references, fresh] : references;
+};
+
 /** Référence historique du plan de quartier posé sur la vitre latérale des
  *  caisses automatiques de P+R, et de son dos gris opaque contre-collé au
  *  verso (cf. data/adhesives.ts::PR_ADHESIVES_CA). */
@@ -936,6 +970,7 @@ const reconcilePlanQuartier = async (lieux: Lieu[]): Promise<{ lieux: Lieu[]; ch
         });
     }
 
+    if (migrateAgencePlanQuartierVitrophanie(result)) changed = true;
     if (seedPlanQuartierInitialInventory(result)) changed = true;
     if (migratePrCaisseAutoPlansDeQuartier(result)) changed = true;
 
@@ -1518,7 +1553,11 @@ const useAuditStore = create<AppState>((set, get) => {
             // Référentiel signalétique : chargé une fois ici, jamais rechargé par
             // polling. C'est la même table que useSignageReferences (Cockpit),
             // simplement aussi exposée aux formulaires terrain via le store.
-            const references = await db.signageReferences.toArray();
+            // Modèle vitrophanie (agences) : ajouté au catalogue local s'il
+            // manque — ajout seul, aucune fiche existante modifiée.
+            const stored = await db.signageReferences.toArray();
+            const references = stored.length > 0 ? withPdqVitrophanieReference(stored) : stored;
+            if (references.length > stored.length) await db.signageReferences.bulkAdd(references.slice(stored.length));
             set({ signageReferences: references });
 
             // Reprise de navigation : ne restaure QUE ce qui résout encore
@@ -2809,7 +2848,10 @@ const useAuditStore = create<AppState>((set, get) => {
             //    v1 (lieux seuls) et v2 (complet). RÈGLE : un import au format
             //    ancien (sans signageReferences) ne touche JAMAIS au référentiel
             //    local — ni écrasement, ni régénération.
-            const payload = parseImportPayload(jsonString);
+            const parsed = parseImportPayload(jsonString);
+            const payload = parsed.signageReferences !== undefined
+                ? { ...parsed, signageReferences: withPdqVitrophanieReference(parsed.signageReferences) }
+                : parsed;
 
             // 2. Réconciliation et migrations EN MÉMOIRE, avant toute écriture :
             //    une erreur ici laisse la base strictement intacte (auparavant,

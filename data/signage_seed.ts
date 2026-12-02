@@ -198,7 +198,7 @@ const buildReference = (ad: Adhesive, scope: SignageScope, legacyDescription: st
 };
 
 // -----------------------------------------------------------------
-// Plans de quartier (+ PEM 3D) — référentiel figé, 4 modèles connus.
+// Plans de quartier (+ PEM 3D) — référentiel figé, 6 modèles connus.
 // -----------------------------------------------------------------
 // Dimensions confirmées : 78cm, JAMAIS 80cm (corrigé du texte historique
 // qui utilisait par erreur 80x..).
@@ -247,6 +247,20 @@ const buildPlanQuartierReferencesSeed = (): SignageReference[] => [
         dimensions: { width: 78, height: 120, unit: 'cm' },
         placement: {},
         legacyDescription: '78 x 120 cm | Version adhésive — même composition header + plan + footer que le 78×120, jamais encadrée (support adhésif direct), jamais confondue avec le 78×100.',
+    },
+    {
+        // Vitrines des agences commerciales (Basso Cambo, Aéroport Toulouse
+        // Blagnac, Jean-Jaurès, Arènes) : adhésif posé sur la vitrine,
+        // impression recto verso visible des deux côtés, plastifié. Même
+        // format 78x120 que les autres plans d'agence ; modèle distinct
+        // (support qui commande la fabrication), comme pdq-adhesif.
+        id: 'pdq-vitrophanie',
+        name: 'Plan de quartier 78×120 (vitrophanie + plastification)',
+        auditType: 'PDQ', scope: { auditType: 'PDQ' },
+        version: 1, support: 'vitrophanie',
+        dimensions: { width: 78, height: 120, unit: 'cm' },
+        placement: { zone: 'Vitrine d\'agence commerciale' },
+        legacyDescription: '78 x 120 cm | Vitrophanie — adhésif posé sur la vitrine, impression recto verso visible des deux côtés, plastification.',
     },
     {
         id: 'pdq-78x120-dibond',
