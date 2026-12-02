@@ -42,9 +42,9 @@ import { getInventoryVisualReferenceId } from '../../data/referenceVisuals';
 import { computeAdhesiveInventory } from '../../hooks/useStats';
 import {
     ElementFamily, ELEMENT_FAMILY_LABELS, FamilyElement, buildFamilyElements, splitSelection, selectFamilyPose,
-    selectionLabel, pmrElementIdOf, cognitiveElementIdOf, isSelectableFamily, buildStationEquipmentElements,
+    selectionLabel, pmrElementIdOf, cognitiveElementIdOf, isSelectableElement, elementMatchesFamily, T1_PLAN_QUARTIER_ELEMENT_ID, buildStationEquipmentElements,
 } from '../../utils/cockpit/familyElements';
-import { stationEquipmentItems, futureStationEquipmentItems, STATION_EQUIPMENT_ROW_IDS, StationEquipmentKind } from '../../utils/cockpit/stationEquipment';
+import { stationEquipmentItems, futureStationEquipmentItems, STATION_EQUIPMENT_ROW_IDS, StationEquipmentKind, StationEquipmentItem } from '../../utils/cockpit/stationEquipment';
 import { buildStationPatrimoine, StationKey } from '../../utils/cockpit/stationPatrimoine';
 import StationPatrimoineView from './StationPatrimoineView';
 import FamilyElementSheet from './FamilyElementSheet';
@@ -126,7 +126,7 @@ const ReferencesList: React.FC<ReferencesListProps> = ({
     const filteredElements = useMemo(() => {
         const q = query.trim().toLowerCase();
         return elements.filter(e => {
-            if (family !== 'ALL' && e.family !== family) return false;
+            if (family !== 'ALL' && !elementMatchesFamily(e, family)) return false;
             if (support !== 'ALL') return false;
             if (q && !`${e.name} ${e.material ?? ''} ${e.dimensions} ${ELEMENT_FAMILY_LABELS[e.family]}`.toLowerCase().includes(q)) return false;
             return true;
@@ -137,7 +137,7 @@ const ReferencesList: React.FC<ReferencesListProps> = ({
     // l'élément), jamais par le libellé affiché — cf. utils/cockpit/selection.ts.
     // Équipements station : consultation seule, jamais dans une sélection d'export.
     const visibleIds = useMemo(
-        () => [...filtered.map(r => r.id), ...filteredElements.filter(e => isSelectableFamily(e.family)).map(e => e.id)],
+        () => [...filtered.map(r => r.id), ...filteredElements.filter(isSelectableElement).map(e => e.id)],
         [filtered, filteredElements],
     );
     const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedIds.has(id));
@@ -321,7 +321,7 @@ const ReferencesList: React.FC<ReferencesListProps> = ({
                         })}
                         {filteredElements.map((element, i) => (
                             <tr key={element.id} onClick={() => onOpenElement(element.id)} className={rowClass(selectedIds.has(element.id), filtered.length + i)}>
-                                {isSelectableFamily(element.family)
+                                {isSelectableElement(element)
                                     ? checkbox(element.id, `${element.name} ${element.material ?? element.dimensions}`)
                                     : <td className="p-2 sm:p-3" title="Consultation seule — hors exports" />}
                                 <td className="p-2 sm:p-3">
@@ -329,7 +329,9 @@ const ReferencesList: React.FC<ReferencesListProps> = ({
                                         <span className="font-medium text-slate-800 dark:text-slate-100">{element.name}</span>
                                     </ReferenceNamePreview>
                                     <span className="block text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                                        {element.family === 'SIG'
+                                        {element.id === T1_PLAN_QUARTIER_ELEMENT_ID
+                                            ? 'audit Équipements station · exporté avec les Plans de quartier'
+                                            : element.family === 'SIG'
                                             ? 'consultation seule · hors exports'
                                             : `${element.material ?? formatDimensionText(element.dimensions)} · hors catalogue`}
                                     </span>
@@ -542,6 +544,8 @@ interface SelectedImplantationsViewProps {
     cognitive: CognitivePictogramPoseItem[];
     /** Adhésifs PMR au sol inclus dans la sélection (vide sinon). */
     pmrFloor: PmrFloorPoseItem[];
+    /** Plans de quartier T1 (Équipements station) inclus dans la sélection. */
+    t1Plans: StationEquipmentItem[];
     index: PatrimoineIndex;
     references: SignageReference[];
     onBack: () => void;
@@ -549,15 +553,15 @@ interface SelectedImplantationsViewProps {
 }
 
 const SelectedImplantationsView: React.FC<SelectedImplantationsViewProps> = ({
-    selection, source, perimeter, cognitive, pmrFloor, index, references, onBack, onOpenReference,
+    selection, source, perimeter, cognitive, pmrFloor, t1Plans, index, references, onBack, onOpenReference,
 }) => {
     const refById = useMemo(() => new Map(references.map(r => [r.id, r])), [references]);
 
     // Lignes de la sélection : toutes cochées par défaut ; décocher une
     // ligne la retire de l'affichage ET des exports (même périmètre).
     const lines = useMemo(
-        () => [...new Set([...selection.items.map(i => i.line), ...cognitive.map(c => c.line), ...pmrFloor.map(p => p.line)])].sort(compareLines),
-        [selection, cognitive, pmrFloor],
+        () => [...new Set([...selection.items.map(i => i.line), ...cognitive.map(c => c.line), ...pmrFloor.map(p => p.line), ...t1Plans.map(p => p.line)])].sort(compareLines),
+        [selection, cognitive, pmrFloor, t1Plans],
     );
     const [excludedLines, setExcludedLines] = useState<Set<string>>(new Set());
     const toggleLine = (line: string) => setExcludedLines(prev => {
@@ -573,6 +577,8 @@ const SelectedImplantationsView: React.FC<SelectedImplantationsViewProps> = ({
     const cognitiveRows = useMemo(() => buildPoseRows([], refById, cognitiveItems), [refById, cognitiveItems]);
     const pmrFloorItems = useMemo(() => pmrFloor.filter(p => !excludedLines.has(p.line)), [pmrFloor, excludedLines]);
     const pmrFloorRows = useMemo(() => buildPoseRows([], refById, [], pmrFloorItems), [refById, pmrFloorItems]);
+    const t1PlanItems = useMemo(() => t1Plans.filter(p => !excludedLines.has(p.line)), [t1Plans, excludedLines]);
+    const t1PlanRows = useMemo(() => buildPoseRows([], refById, [], [], t1PlanItems), [refById, t1PlanItems]);
     const stationCodeByName = useMemo(() => new Map(cognitive.map(c => [`${c.line}|${c.lieuName}`, c.stationCode])), [cognitive]);
 
     const total = items.length;
@@ -603,11 +609,14 @@ const SelectedImplantationsView: React.FC<SelectedImplantationsViewProps> = ({
                 </div>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <ul className="flex flex-wrap gap-2" aria-label="Quantités de la sélection">
-                        {(selection.items.length > 0 || (cognitive.length === 0 && pmrFloor.length === 0)) && (
+                        {(selection.items.length > 0 || (cognitive.length === 0 && pmrFloor.length === 0 && t1Plans.length === 0)) && (
                             <SelectionCount value={total} label={`implantation${total > 1 ? 's' : ''}`} />
                         )}
                         {cognitive.length > 0 && (
                             <SelectionCount value={cognitiveItems.length} label={`pictogramme${cognitiveItems.length > 1 ? 's' : ''} cognitif${cognitiveItems.length > 1 ? 's' : ''}`} />
+                        )}
+                        {t1Plans.length > 0 && (
+                            <SelectionCount value={t1PlanItems.length} label={`plan${t1PlanItems.length > 1 ? 's' : ''} de quartier T1`} />
                         )}
                         {pmrFloor.length > 0 && (
                             <SelectionCount value={pmrFloorItems.length} label={`adhésif${pmrFloorItems.length > 1 ? 's' : ''} PMR au sol`} />
@@ -619,8 +628,8 @@ const SelectedImplantationsView: React.FC<SelectedImplantationsViewProps> = ({
                         )}
                     </ul>
                     <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end *:w-full *:justify-center sm:*:w-auto">
-                        <ImplantationsExportButton items={items} index={index} refById={refById} />
-                        <PoseCsvExportButton items={items} refById={refById} cognitive={cognitiveItems} pmrFloor={pmrFloorItems} />
+                        <ImplantationsExportButton items={items} index={index} refById={refById} t1Plans={t1PlanItems} />
+                        <PoseCsvExportButton items={items} refById={refById} cognitive={cognitiveItems} pmrFloor={pmrFloorItems} t1Plans={t1PlanItems} />
                     </div>
                 </div>
             </div>
@@ -651,13 +660,23 @@ const SelectedImplantationsView: React.FC<SelectedImplantationsViewProps> = ({
                 </div>
             )}
 
-            {selection.items.length === 0 && cognitive.length === 0 && pmrFloor.length === 0 && (
+            {selection.items.length === 0 && cognitive.length === 0 && pmrFloor.length === 0 && t1Plans.length === 0 && (
                 <p className="text-sm text-slate-500 dark:text-slate-400 italic">
                     Aucune implantation connue pour cette sélection (références désactivées, hors scope, ou partout non applicable).
                 </p>
             )}
 
             <ImplantationsTree items={items} refById={refById} onOpenReference={onOpenReference} />
+
+            {t1PlanRows.length > 0 && (
+                <section className="space-y-2">
+                    <h3 className="flex items-center justify-between gap-3 text-sm font-bold text-slate-800 dark:text-slate-100">
+                        Plans de quartier T1 — Équipements station
+                        <span className="text-lg text-teal-700 dark:text-teal-300 tabular-nums">{t1PlanRows.length}</span>
+                    </h3>
+                    <PoseRowsTree rows={t1PlanRows} />
+                </section>
+            )}
 
             {cognitiveRows.length > 0 && (
                 <section className="space-y-2">
@@ -752,9 +771,9 @@ const ReferentielView: React.FC<ReferentielViewProps> = ({ lieux }) => {
     const equipmentLabel = (kind: StationEquipmentKind) =>
         familyElements.find(e => e.id === STATION_EQUIPMENT_ROW_IDS[kind])?.name ?? kind;
 
-    const { pmrFloor: pmrFloorPose, cognitive: cognitivePose } = useMemo(
-        () => selectFamilyPose(activeView?.ids ?? new Set(), pmrFloorAll, cognitiveAll),
-        [activeView, pmrFloorAll, cognitiveAll],
+    const { pmrFloor: pmrFloorPose, cognitive: cognitivePose, t1PlansQuartier: t1PlansPose } = useMemo(
+        () => selectFamilyPose(activeView?.ids ?? new Set(), pmrFloorAll, cognitiveAll, stationEquipmentAll),
+        [activeView, pmrFloorAll, cognitiveAll, stationEquipmentAll],
     );
 
     const toggleSelectReference = (id: string) => {
@@ -868,6 +887,7 @@ const ReferentielView: React.FC<ReferentielViewProps> = ({ lieux }) => {
                 perimeter={activeView.perimeter}
                 cognitive={cognitivePose}
                 pmrFloor={pmrFloorPose}
+                t1Plans={t1PlansPose}
                 index={index}
                 references={references}
                 onBack={() => setActiveView(null)}

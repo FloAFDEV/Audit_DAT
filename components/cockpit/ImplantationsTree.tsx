@@ -17,7 +17,8 @@ import { ImplantationRef, PatrimoineIndex } from '../../utils/cockpit/patrimoine
 import { GroupedContext, groupImplantationsByLocation, isDetailCountRedundant } from '../../utils/cockpit/implantationsGrouping';
 import { sortByPhysicalStationOrder } from '../../utils/cockpit/exportStationOrder';
 import { downloadImplantationsWorkbook } from '../../utils/cockpit/implantationsExporter';
-import { buildImplantationLineSheets, buildImplantationSyntheseRows, buildPoseRows } from './implantationsExportRows';
+import { buildImplantationLineSheets, buildImplantationSyntheseRows, buildPoseRows, withT1PlansQuartier } from './implantationsExportRows';
+import { StationEquipmentItem } from '../../utils/cockpit/stationEquipment';
 import { buildPoseCsv } from '../../utils/cockpit/poseExport';
 import { CognitivePictogramPoseItem } from '../../utils/cockpit/cognitivePictogramSummary';
 import { PmrFloorPoseItem } from '../../utils/cockpit/pmrFloorPose';
@@ -242,15 +243,18 @@ interface ImplantationsExportButtonProps {
     items: ImplantationRef[];
     index: PatrimoineIndex;
     refById: Map<string, SignageReference>;
+    /** Plans de quartier T1 (Équipements station) inclus dans la sélection. */
+    t1Plans?: StationEquipmentItem[];
 }
 
-export const ImplantationsExportButton: React.FC<ImplantationsExportButtonProps> = ({ items, index, refById }) => {
+export const ImplantationsExportButton: React.FC<ImplantationsExportButtonProps> = ({ items, index, refById, t1Plans = [] }) => {
     const [isExporting, setIsExporting] = useState(false);
     const handleExport = async () => {
         setIsExporting(true);
         try {
-            const syntheseRows = buildImplantationSyntheseRows(items, index, refById);
-            const ligneSheets = buildImplantationLineSheets(items, refById);
+            const { synthese: syntheseRows, sheets: ligneSheets } = withT1PlansQuartier(
+                buildImplantationLineSheets(items, refById), buildImplantationSyntheseRows(items, index, refById), t1Plans,
+            );
 
             const fileName = `implantations-${new Date().toISOString().slice(0, 10)}.xlsx`;
             const result = await downloadImplantationsWorkbook(syntheseRows, ligneSheets, fileName);
@@ -261,7 +265,7 @@ export const ImplantationsExportButton: React.FC<ImplantationsExportButtonProps>
         }
     };
 
-    const total = items.length;
+    const total = items.length + t1Plans.length;
     return (
         <button
             type="button"
@@ -286,12 +290,13 @@ interface PoseCsvExportButtonProps {
     refById: Map<string, SignageReference>;
     cognitive?: CognitivePictogramPoseItem[];
     pmrFloor?: PmrFloorPoseItem[];
+    t1Plans?: StationEquipmentItem[];
 }
 
-export const PoseCsvExportButton: React.FC<PoseCsvExportButtonProps> = ({ items, refById, cognitive = [], pmrFloor = [] }) => {
-    const total = items.length + cognitive.length + pmrFloor.length;
+export const PoseCsvExportButton: React.FC<PoseCsvExportButtonProps> = ({ items, refById, cognitive = [], pmrFloor = [], t1Plans = [] }) => {
+    const total = items.length + cognitive.length + pmrFloor.length + t1Plans.length;
     const handleExport = () => {
-        const rows = buildPoseRows(buildImplantationLineSheets(items, refById), refById, cognitive, pmrFloor);
+        const rows = buildPoseRows(buildImplantationLineSheets(items, refById), refById, cognitive, pmrFloor, t1Plans);
         downloadFile(buildPoseCsv(rows), `pose-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8;');
         toast.success(`CSV de pose téléchargé (${rows.length} élément${rows.length > 1 ? 's' : ''}).`);
     };

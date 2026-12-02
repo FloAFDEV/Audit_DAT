@@ -20,7 +20,7 @@ import { CognitivePictogramPoseItem } from './cognitivePictogramSummary';
 import { StationEquipmentItem, STATION_EQUIPMENT_ROW_IDS } from './stationEquipment';
 
 /** SIG (Équipements station) : consultation seule, jamais sélectionnable
- *  pour un export (validation exploitant). */
+ *  pour un export (validation exploitant) — sauf les plans T1, ci-dessous. */
 export type ElementFamily = 'PMR' | 'COG' | 'SIG';
 
 export const ELEMENT_FAMILY_LABELS: Record<ElementFamily, string> = {
@@ -32,6 +32,20 @@ export const ELEMENT_FAMILY_LABELS: Record<ElementFamily, string> = {
 const PREFIXES: Record<ElementFamily, string> = { PMR: 'pmr-sol-', COG: 'cog-picto-', SIG: 'sign-' };
 
 export const isSelectableFamily = (family: ElementFamily): boolean => family !== 'SIG';
+
+/** Plans de quartier T1 : audités dans Équipements station mais exportés
+ *  avec les Plans de quartier — seule exception à la consultation seule
+ *  des Équipements station. Même périmètre que le total Plans de quartier
+ *  de la Synthèse (collectSignaletiquePlansQuartier, vérifié par test). */
+export const T1_PLAN_QUARTIER_ELEMENT_ID = STATION_EQUIPMENT_ROW_IDS.planQuartierTram;
+
+export const isSelectableElement = (element: Pick<FamilyElement, 'id' | 'family'>): boolean =>
+    isSelectableFamily(element.family) || element.id === T1_PLAN_QUARTIER_ELEMENT_ID;
+
+/** Élément affiché sous un filtre de famille : sa famille, et les plans T1
+ *  aussi sous « Plans de quartier ». */
+export const elementMatchesFamily = (element: Pick<FamilyElement, 'id' | 'family'>, family: string): boolean =>
+    element.family === family || (family === 'PDQ' && element.id === T1_PLAN_QUARTIER_ELEMENT_ID);
 
 export interface FamilyElement {
     /** Identifiant de la ligne d'inventaire. */
@@ -98,9 +112,11 @@ export const splitSelection = (ids: Iterable<string>): { referenceIds: string[];
  *  fonctions de lecture, dans leur ordre (même CSV de pose qu'avant). */
 export const selectFamilyPose = (
     ids: ReadonlySet<string>, pmrItems: PmrFloorPoseItem[], cognitiveItems: CognitivePictogramPoseItem[],
-): { pmrFloor: PmrFloorPoseItem[]; cognitive: CognitivePictogramPoseItem[] } => ({
+    stationEquipment: StationEquipmentItem[] = [],
+): { pmrFloor: PmrFloorPoseItem[]; cognitive: CognitivePictogramPoseItem[]; t1PlansQuartier: StationEquipmentItem[] } => ({
     pmrFloor: pmrItems.filter(i => ids.has(pmrElementIdOf(i))),
     cognitive: cognitiveItems.filter(i => ids.has(cognitiveElementIdOf(i))),
+    t1PlansQuartier: ids.has(T1_PLAN_QUARTIER_ELEMENT_ID) ? stationEquipment.filter(i => i.kind === 'planQuartierTram') : [],
 });
 
 /** Libellé d'un périmètre (sélection ou liste affichée) : « 2 références +
@@ -117,6 +133,7 @@ export const selectionLabel = (ids: ReadonlySet<string>, elements: FamilyElement
     };
     describe('PMR', 'adhésifs PMR au sol', n => `matière${n > 1 ? 's' : ''} d'adhésif PMR au sol`);
     describe('COG', 'pictogrammes cognitifs', n => `dimension${n > 1 ? 's' : ''} de pictogramme cognitif`);
+    if (ids.has(T1_PLAN_QUARTIER_ELEMENT_ID)) parts.push('plans de quartier T1');
     const label = parts.join(' + ');
     return label.charAt(0).toUpperCase() + label.slice(1);
 };

@@ -17,7 +17,8 @@
 //  - modules futurs (ex. Blagnac côté T1) : hors périmètre d'exploitation,
 //    donc hors quantités ; restent CONSULTABLES via
 //    futureStationEquipmentItems, jamais additionnés aux quantités.
-// Hors exports CSV / Excel (validation exploitant).
+// Hors exports CSV / Excel (validation exploitant), sauf les plans de
+// quartier T1, exportés avec les Plans de quartier (familyElements.ts).
 // =================================================================
 import { AuditModuleType, EquipmentStatusType, Lieu } from '../../types';
 import { readStationEquipmentModule } from './stationEquipmentReader';
