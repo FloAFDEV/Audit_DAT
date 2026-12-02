@@ -109,8 +109,8 @@ export const PLAN_QUARTIER_INITIAL_INVENTORY: PlanQuartierInitialEntry[] = [
     { stationName: 'Argoulets', line: 'A', modelId: 'pdq-78x120', quantity: 1, location: 'Silo P+R — RDC, cadre aluminium' },
     { stationName: 'Balma-Gramont', line: 'A', modelId: 'pdq-78x120', quantity: 1, location: 'Silo P+R — RDC, cadre aluminium' },
 
-    // --- Adhésifs PDQ ---
-    { stationName: 'Jean-Jaurès', line: 'A', modelId: 'pdq-adhesif', quantity: 1, location: 'Agence commerciale', comment: 'Réf. terrain : N2026' },
+    // --- Vitrophanie (vitrine d'agence commerciale) ---
+    { stationName: 'Jean-Jaurès', line: 'A', modelId: 'pdq-vitrophanie', quantity: 1, location: 'Agence commerciale', comment: 'Réf. terrain : N2026' },
 
     // --- PEM 3D (120×80, Dibond) ---
     { stationName: 'Jean-Jaurès', line: 'A', modelId: 'pem3d-120x80', quantity: 1, comment: 'JEAN_JAURES_120X80_V05_tisseo_v3_16-06-2026_imp' },
@@ -131,26 +131,24 @@ export const PLAN_QUARTIER_INITIAL_INVENTORY: PlanQuartierInitialEntry[] = [
 
     // --- PDQ 78x120 en agence commerciale (hors Marengo/Jean-Jaurès, déjà
     // listés ci-dessus avec leur station d'origine) ---
-    // En agence, le support (plastifié ou adhésif) dépend de la commande
-    // passée pour cette agence — les deux existent, mais l'adhésif est le
-    // plus fréquent. Faute de confirmation terrain agence par agence, ces
-    // exemplaires sont seedés sur le modèle adhésif (le plus probable), à
-    // corriger vers pdq-78x120 (plastifié) si le contrôle terrain montre
-    // le contraire pour l'une d'elles.
+    // En agence, le plan est une vitrophanie posée sur la vitrine (adhésif,
+    // impression recto verso, plastification) : modèle pdq-vitrophanie
+    // (métier confirmé). Les occurrences déjà semées en pdq-adhesif sont
+    // reclassées sur place (store.ts::migrateAgencePlanQuartierVitrophanie).
     // Aéroport Toulouse Blagnac : la station LAE n'est pas encore en
     // service (train à venir), mais l'agence commerciale, elle, est
     // toujours ouverte au public et équipée d'un plan de quartier 78x120.
-    { stationName: 'Arènes', line: 'A', modelId: 'pdq-adhesif', quantity: 1, location: 'Agence commerciale', comment: 'Support à confirmer sur le terrain (plastifié ou adhésif selon la commande).' },
+    { stationName: 'Arènes', line: 'A', modelId: 'pdq-vitrophanie', quantity: 1, location: 'Agence commerciale', comment: 'Support à confirmer sur le terrain (plastifié ou adhésif selon la commande).' },
     // Dibond sur grillage : troisième 78x120 d'Arènes, distinct de celui de
-    // l'agence (adhésif) et de celui de la caisse auto — même format, support
+    // l'agence (vitrophanie) et de celui de la caisse auto — même format, support
     // différent parce que l'implantation est en extérieur exposé.
     { stationName: 'Arènes', line: 'A', modelId: 'pdq-78x120-dibond', quantity: 1, location: 'P+R 2 (Arènes Est – Parking isolé) — sur grillage' },
     // Même principe à Borderouge : un plan Dibond fixé au grillage du P+R le
     // plus éloigné, distinct des deux adhésifs de caisse auto (déjà dérivés
     // de la structure P+R elle-même, cf. commentaire en tête de fichier).
     { stationName: 'Borderouge', line: 'B', modelId: 'pdq-78x120-dibond', quantity: 1, location: 'P+R 2 — le plus éloigné — fixation sur grillage' },
-    { stationName: 'Basso Cambo', line: 'A', modelId: 'pdq-adhesif', quantity: 1, location: 'Agence commerciale', comment: 'Support à confirmer sur le terrain (plastifié ou adhésif selon la commande).' },
-    { stationName: 'Aéroport Toulouse Blagnac', line: 'AEROPORT', modelId: 'pdq-adhesif', quantity: 1, location: 'Agence commerciale', comment: 'Support à confirmer sur le terrain (plastifié ou adhésif selon la commande).' },
+    { stationName: 'Basso Cambo', line: 'A', modelId: 'pdq-vitrophanie', quantity: 1, location: 'Agence commerciale', comment: 'Support à confirmer sur le terrain (plastifié ou adhésif selon la commande).' },
+    { stationName: 'Aéroport Toulouse Blagnac', line: 'AEROPORT', modelId: 'pdq-vitrophanie', quantity: 1, location: 'Agence commerciale', comment: 'Support à confirmer sur le terrain (plastifié ou adhésif selon la commande).' },
 ];
 
 /** DEFAULT_STATUS : les exemplaires seedés depuis cet inventaire initial

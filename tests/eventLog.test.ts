@@ -124,8 +124,11 @@ describe('Intégration handleImportJsonData — IMPORT', () => {
 
         await useAuditStore.getState().handleImportJsonData(payload);
 
-        expect(useAuditStore.getState().signageReferences).toEqual([currentRef]);
-        expect(await db.signageReferences.toArray()).toEqual([currentRef]);
+        // Référentiel de la sauvegarde, complété du seul modèle vitrophanie
+        // (agences) s'il lui manque — aucune autre fiche ajoutée ni modifiée.
+        const expected = [currentRef, expect.objectContaining({ id: 'pdq-vitrophanie' })];
+        expect(useAuditStore.getState().signageReferences).toEqual(expected);
+        expect(await db.signageReferences.toArray()).toEqual(expected);
     });
 
     it("un import v1 (sans signageReferences) ne touche jamais store.signageReferences — le référentiel local survit à un vieux backup", async () => {

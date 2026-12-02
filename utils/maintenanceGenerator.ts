@@ -14,6 +14,7 @@ const PDQ_MODEL_NAMES: Record<string, string> = {
     'pdq-78x120': 'Plan de quartier 78×120',
     'pdq-78x120-dibond': 'Plan de quartier 78×120 (dibond)',
     'pdq-adhesif': 'Plan de quartier 78×120 (adhésif)',
+    'pdq-vitrophanie': 'Plan de quartier 78×120 (vitrophanie + plastification)',
     'pem3d-120x80': 'PEM 3D 120×80',
 };
 

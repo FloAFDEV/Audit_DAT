@@ -330,7 +330,7 @@ describe('Migration V15 → V16 (retrait Admin — suppression auditDefinitions/
         expect(upgraded.tables.map(t => t.name)).not.toContain('signageAssets');
         // Le reste des tables et leur contenu restent strictement intacts.
         expect(await upgraded.table('lieux').count()).toBe(1);
-        expect(await upgraded.table('signageReferences').count()).toBe(44);
+        expect(await upgraded.table('signageReferences').count()).toBe(45);
         upgraded.close();
 
         await Dexie.delete(name);

@@ -408,6 +408,15 @@ exports[`Nomenclature — caractérisation (non-régression signageReferences) >
     "repere": "",
   },
   {
+    "auditType": "Plans de quartier",
+    "dimensions": "78 × 120 cm",
+    "id": "pdq-vitrophanie",
+    "material": "Vitrophanie — adhésif posé sur la vitrine, impression recto verso visible des deux côtés, plastification.",
+    "name": "Plan de quartier 78×120 (vitrophanie + plastification)",
+    "quantity": 0,
+    "repere": "",
+  },
+  {
     "auditType": "PMR au Sol",
     "dimensions": "920x370mm",
     "id": "pmr-sol-Vinyle-WALL-colle-renforc-e---plastification-sol-Ultra-Protect",

@@ -46,6 +46,7 @@ const REFERENCE_VISUAL_FILES: Readonly<Record<string, string>> = {
     'pdq-78x100': 'pdq-78x100',
     'pdq-78x120': 'pdq-78x120',
     'pdq-adhesif': 'pdq-78x120',
+    'pdq-vitrophanie': 'pdq-78x120',
     'pdq-78x120-dibond': 'pdq-78x120',
     'pem3d-120x80': 'pem3d-120x80',
     // Adhésif PMR au sol 920×370 (un seul modèle, quelle que soit la matière)

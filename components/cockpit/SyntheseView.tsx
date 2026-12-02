@@ -208,7 +208,7 @@ const EcaLineDetail: React.FC<{ ecaBreakdown: any; configs: any; total: number; 
    ===================== */
 
 /** Ordre de lecture métier des formats, indépendant de l'ordre du seed. */
-const PDQ_MODEL_ORDER = ['pdq-78x100', 'pdq-78x120', 'pdq-adhesif', 'pdq-78x120-dibond', 'pem3d-120x80'];
+const PDQ_MODEL_ORDER = ['pdq-78x100', 'pdq-78x120', 'pdq-adhesif', 'pdq-vitrophanie', 'pdq-78x120-dibond', 'pem3d-120x80'];
 
 /** Nom de support affiché devant la dimension — dérivé du référentiel
  *  (ref.support, jamais recalculé/deviné ni recopié en dur par modèle) :
