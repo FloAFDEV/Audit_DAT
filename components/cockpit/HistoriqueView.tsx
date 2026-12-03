@@ -14,7 +14,7 @@ import ConfirmDeleteModal from '../ConfirmDeleteModal';
 import MaintenanceListModal from '../MaintenanceListModal';
 import { generateMaintenanceSummary } from '../../utils/maintenanceGenerator';
 import { HistoryChart } from '../HistoryChart';
-import { ARCHIVE_PAGE_SIZE, HistoryChartPoint, readEventsPage, readHistoryChartPoints, readHistoryPage } from '../../utils/archivePaging';
+import { ARCHIVE_PAGE_SIZE, ArchiveCursor, HistoryChartPoint, readEventsPage, readHistoryChartPoints, readHistoryPage } from '../../utils/archivePaging';
 import toast from 'react-hot-toast';
 
 interface HistoryListProps {
@@ -27,7 +27,7 @@ const HistoryList: React.FC<HistoryListProps> = ({ onViewSnapshot }) => {
     // de toutes les archives sans garder les instantanés en mémoire.
     const [history, setHistory] = useState<HistoryEntry[]>([]);
     const [chartPoints, setChartPoints] = useState<HistoryChartPoint[]>([]);
-    const [hasMore, setHasMore] = useState(false);
+    const [next, setNext] = useState<ArchiveCursor | null>(null);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
     const [entryToDelete, setEntryToDelete] = useState<HistoryEntry | null>(null);
 
@@ -36,11 +36,11 @@ const HistoryList: React.FC<HistoryListProps> = ({ onViewSnapshot }) => {
         try {
             const [points, page] = await Promise.all([
                 readHistoryChartPoints(),
-                readHistoryPage(0, Math.max(count, ARCHIVE_PAGE_SIZE)),
+                readHistoryPage(null, Math.max(count, ARCHIVE_PAGE_SIZE)),
             ]);
             setChartPoints(points);
             setHistory(page.items);
-            setHasMore(page.hasMore);
+            setNext(page.next);
         } catch (error) {
             console.error('Échec de lecture des archives :', error);
         }
@@ -51,11 +51,12 @@ const HistoryList: React.FC<HistoryListProps> = ({ onViewSnapshot }) => {
     }, [loadHistory]);
 
     const loadMore = async () => {
+        if (!next) return;
         setIsLoadingMore(true);
         try {
-            const page = await readHistoryPage(history.length);
+            const page = await readHistoryPage(next);
             setHistory(prev => [...prev, ...page.items]);
-            setHasMore(page.hasMore);
+            setNext(page.next);
         } catch (error) {
             console.error('Échec de lecture des archives :', error);
             toast.error('Impossible de charger les archives suivantes — réessayez.');
@@ -168,7 +169,7 @@ const HistoryList: React.FC<HistoryListProps> = ({ onViewSnapshot }) => {
                 })}
             </div>
 
-            {hasMore && (
+            {next && (
                 <LoadMoreButton
                     onClick={loadMore}
                     isLoading={isLoadingMore}
@@ -223,7 +224,7 @@ const EventJournal: React.FC = () => {
     // lecture : chaque groupe affiche ses événements les plus récents.
     const [events, setEvents] = useState<AppEvent[]>([]);
     const [filter, setFilter] = useState<string>('ALL');
-    const [hasMore, setHasMore] = useState(false);
+    const [next, setNext] = useState<ArchiveCursor | null>(null);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
     /** Le journal contient au moins un événement (tous groupes confondus). */
     const [hasAnyEvent, setHasAnyEvent] = useState(false);
@@ -234,14 +235,14 @@ const EventJournal: React.FC = () => {
 
     useEffect(() => {
         const id = ++request.current;
-        readEventsPage(activeTypes, 0).then(page => {
+        readEventsPage(activeTypes, null).then(page => {
             if (id !== request.current) return; // filtre changé entre-temps
             setEvents(page.items);
-            setHasMore(page.hasMore);
+            setNext(page.next);
             if (page.items.length > 0) setHasAnyEvent(true);
         }).catch(err => {
             console.error("Échec de lecture du journal d'événements :", err);
-            if (id === request.current) { setEvents([]); setHasMore(false); }
+            if (id === request.current) { setEvents([]); setNext(null); }
         });
     }, [activeTypes]);
 
@@ -250,13 +251,14 @@ const EventJournal: React.FC = () => {
     }, []);
 
     const loadMore = async () => {
+        if (!next) return;
         const id = request.current;
         setIsLoadingMore(true);
         try {
-            const page = await readEventsPage(activeTypes, events.length);
+            const page = await readEventsPage(activeTypes, next);
             if (id !== request.current) return;
             setEvents(prev => [...prev, ...page.items]);
-            setHasMore(page.hasMore);
+            setNext(page.next);
         } catch (err) {
             console.error("Échec de lecture du journal d'événements :", err);
             toast.error('Impossible de charger les événements suivants — réessayez.');
@@ -319,7 +321,7 @@ const EventJournal: React.FC = () => {
                     })}
                 </ul>
             )}
-            {hasMore && (
+            {next && (
                 <LoadMoreButton onClick={loadMore} isLoading={isLoadingMore} label={`Afficher les événements plus anciens (${events.length} affichés)`} />
             )}
         </div>
