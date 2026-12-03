@@ -151,34 +151,55 @@ L'absence de réseau ne doit donc pas empêcher la réalisation d'un relevé.
 
 ## 🏗️ Architecture
 
-AuditRef est une application web construite avec :
+Application monopage, 100 % locale (aucun serveur applicatif) :
 
-* **React**
-* **TypeScript**
-* **Vite**
-* **IndexedDB**
-* **Dexie**
-* **Vitest**
+* **React 19** + **TypeScript** (strict), bundlée par **Vite** ;
+* **Zustand** pour l'état applicatif (`store.ts`) ;
+* **IndexedDB** via **Dexie** (`db.ts`, schéma cumulatif jusqu'à la version 27, migrations additives uniquement) ;
+* **vite-plugin-pwa** / **Workbox** pour le fonctionnement hors connexion ;
+* **Vitest** (+ `fake-indexeddb`) pour les tests unitaires, **Playwright** (Chromium) pour les scénarios navigateur.
+
+### Flux des données
+
+```text
+Écrans (components/) ──► actions du store (store.ts)
+                             │  file d'écriture unique : une écriture Dexie à la fois,
+                             │  affichage immédiat, retour au contenu enregistré si l'écriture échoue
+                             ▼
+                        IndexedDB « TisseoAuditDB » (db.ts)
+                             lieux · signageReferences · history · events · photos · observations
+```
+
+* Toute écriture terrain passe par la file du store (`_updateLieuById`) : seule la station
+  modifiée est réécrite, dans l'ordre des saisies ; les opérations réseau (import, restauration,
+  réinitialisations, consolidation) s'y exécutent en exclusivité.
+* Le cockpit calcule ses indicateurs à partir d'une source unique : `utils/cockpit/patrimoineIndex.ts`.
+* Les périmètres d'exploitation et de saisie sont définis dans `utils/moduleScope.ts`.
 
 ### Principales zones du projet
 
 ```text
 .
-├── components/              # Composants d'interface
-├── data/                    # Données et construction du réseau
-├── docs/                    # Documentation
+├── components/              # Écrans et composants (AppRouter : aiguillage des 7 types d'audit)
+│   └── cockpit/             # Cockpit : synthèse, référentiel, anomalies, historique
+├── data/                    # Référentiel réseau, catalogue, inventaires initiaux
+├── docs/                    # Documentation (échange multi-agents…)
 ├── hooks/                   # Hooks métier et UI
-├── public/                  # Ressources statiques
-├── tests/                   # Tests automatisés
-├── utils/                   # Logique métier et utilitaires
+├── public/                  # Ressources statiques (pictogrammes, visuels, icônes PWA)
+├── scripts/                 # Scénarios navigateur (PWA, photos, sûreté des données)
+├── tests/                   # Tests unitaires
+├── utils/                   # Logique métier
+│   ├── lieuxMigrations.ts   # Migrations et opérations structurelles sur les lieux
+│   ├── storeBackups.ts      # Sauvegarde et archive avant opération destructive
+│   ├── backups.ts           # Base de sauvegardes automatiques TisseoAuditBackups
+│   ├── archivePaging.ts     # Lecture paginée des archives et du journal
+│   ├── exchange/            # Format auditref.exchange et consolidation multi-agents
+│   └── photos/              # Export des photos (originaux et copies annotées)
 ├── App.tsx                  # Application principale
-├── db.ts                    # Accès à la base locale
-├── store.ts                 # État applicatif
+├── db.ts                    # Base locale (Dexie)
+├── store.ts                 # État applicatif et file d'écriture
 ├── types.ts                 # Types TypeScript
-├── index.tsx                # Point d'entrée
-├── index.css                # Styles globaux
-├── vite.config.ts           # Configuration Vite
-└── vitest.config.ts         # Configuration Vitest
+└── vite.config.ts           # Build, PWA et découpage des fichiers
 ```
 
 ---
@@ -234,25 +255,21 @@ Les tests couvrent notamment :
 * les cas particuliers ECA ;
 * la compatibilité avec les données existantes.
 
-Avant de valider une évolution importante :
+Commandes :
 
 ```bash
-npm test
+npm test               # tests unitaires (Vitest)
+npx tsc --noEmit       # vérification des types (équivalent : npm run lint)
+npm run build          # build de production + service worker
+npm run test:pwa       # navigateur réel : précache, hors connexion, mise à jour, retour arrière
+npm run test:photos    # navigateur réel : prise de vue, originaux, copies annotées, export
+npm run test:data      # navigateur réel : sûreté des données (écritures, sauvegardes, restauration)
 ```
 
-Puis :
+Les scénarios `test:*` construisent l'application et la pilotent dans Chromium (Playwright),
+dans des profils navigateur isolés.
 
-```bash
-npx tsc --noEmit
-```
-
-et :
-
-```bash
-npm run build
-```
-
-Les trois niveaux doivent rester propres avant intégration.
+Tests, types et build doivent rester propres avant intégration.
 
 ---
 
@@ -261,8 +278,8 @@ Les trois niveaux doivent rester propres avant intégration.
 Cloner le dépôt puis installer les dépendances :
 
 ```bash
-git clone https://github.com/FloAFDEV/auditref-tisseo.git
-cd auditref-tisseo
+git clone https://github.com/FloAFDEV/Audit_DAT.git
+cd Audit_DAT
 npm install
 ```
 
@@ -278,15 +295,37 @@ L'application est ensuite accessible depuis l'URL indiquée par Vite.
 
 ## 📱 PWA et utilisation terrain
 
-AuditRef est configurée comme une **Progressive Web App (PWA)**.
+AuditRef est une **Progressive Web App** installable (smartphone, tablette, ordinateur).
 
-L'objectif est de permettre une utilisation confortable sur :
+### Hors connexion
 
-* smartphone ;
-* tablette ;
-* ordinateur.
+* À la première visite en ligne, le service worker **précache tout le build** (y compris les écrans
+  chargés à la demande et l'export Excel) ainsi que `public/` (pictogrammes, visuels de référence,
+  icônes). L'installation est atomique : si une ressource manque, le service worker ne s'active pas
+  et l'application l'indique (« Pas prêt pour une utilisation hors connexion »).
+* Une fois installée, l'application et ses sept types d'audit fonctionnent sans réseau.
+* Le service worker ne touche qu'au Cache Storage : il ne lit, n'écrit ni ne supprime jamais IndexedDB.
+* Le navigateur est invité à rendre le stockage persistant (`navigator.storage.persist`) à la prise de vue.
 
-L'interface terrain privilégie la lisibilité, les interactions rapides et la conservation locale des données.
+### Mise à jour après confirmation
+
+* Une nouvelle version n'est **jamais** appliquée automatiquement (`registerType: 'prompt'`,
+  pas de `skipWaiting`) : un bandeau propose la mise à jour.
+* À la confirmation : les saisies en cours sont enregistrées, une **sauvegarde de sécurité** relue
+  est créée, puis la nouvelle version est activée. Si la sauvegarde ne peut pas être vérifiée,
+  la mise à jour s'interrompt : l'agent choisit d'annuler ou de mettre à jour sans sauvegarde locale.
+* Retour arrière possible : un build avec `PWA_SELF_DESTROY=1` publie un service worker qui se
+  désinstalle et vide ses propres caches (jamais IndexedDB).
+
+### Photos
+
+* **Original** : chaque prise de vue est conservée octet pour octet dans la table `photos`
+  (type, taille, nom, empreinte SHA-256, rattachement station / module / élément, date de prise de vue).
+  Il reste sur l'appareil qui a pris la photo.
+* **Copie annotée** : l'audit affiche une copie redimensionnée portant le bandeau
+  « Station · Accès · date », générée depuis l'original ; c'est elle qui voyage dans la sauvegarde JSON.
+* Aucune photo n'est effacée physiquement : remplacer, supprimer ou réinitialiser change son statut.
+* Les photos (originaux et copies annotées) s'exportent en archive `.zip` depuis le tableau de bord.
 
 ---
 
@@ -297,6 +336,18 @@ AuditRef fonctionne avec une base locale dans le navigateur.
 Les données d'audit ne nécessitent pas de serveur distant pour être saisies et conservées pendant une session terrain.
 
 Les mécanismes d'import/export permettent de maîtriser les échanges de données et de réaliser des sauvegardes.
+
+### Sauvegardes automatiques
+
+* Avant chaque import, restauration, réinitialisation ou mise à jour de l'application, une copie
+  complète (relevés + référentiel) est écrite dans une **base IndexedDB distincte**,
+  `TisseoAuditBackups`, puis relue : la sauvegarde n'existe que si la relecture est identique.
+* Cette base survit à une réinitialisation forcée de la base d'audit et reste lisible quand celle-ci
+  ne se charge plus (l'écran d'erreur propose « Restaurer une sauvegarde »).
+* Rotation bornée (10 sauvegardes, volume plafonné) qui ne supprime jamais la plus récente ni celle
+  en cours de restauration.
+* Les réinitialisations créent aussi une **archive** consultable (Cockpit → Historique), sans photos ;
+  archives et journal d'événements s'affichent par pages, sans purge automatique.
 
 **Une sauvegarde/export régulier reste recommandé lors d'une utilisation opérationnelle.**
 

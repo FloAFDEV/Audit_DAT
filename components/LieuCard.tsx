@@ -13,12 +13,14 @@ import { StationPictograms } from './CognitivePictogramVisual';
 
 interface LieuCardProps {
     lieu: Lieu;
-    onSelect: () => void;
+    /** Référence stable (action du store) : la carte est mémoïsée. */
+    onSelect: (lieuId: string) => void;
     activeFilter: AuditCategory | 'ALL';
 }
 
-export const LieuCard: React.FC<LieuCardProps> = ({ lieu, onSelect, activeFilter }) => {
-    const { activeAuditFilters, signageReferences } = useAuditStore();
+const LieuCardComponent: React.FC<LieuCardProps> = ({ lieu, onSelect, activeFilter }) => {
+    const activeAuditFilters = useAuditStore(s => s.activeAuditFilters);
+    const signageReferences = useAuditStore(s => s.signageReferences);
     const progress = getLieuProgress(lieu, activeAuditFilters, activeFilter);
     // Anomalies opérationnelles du cockpit pour ce lieu (même périmètre).
     const defectCount = useMemo(() => getLieuDefectCount(lieu, signageReferences), [lieu, signageReferences]);
@@ -47,10 +49,10 @@ export const LieuCard: React.FC<LieuCardProps> = ({ lieu, onSelect, activeFilter
             whileHover={undefined}
             data-flip-item
             data-anomaly={hasAnomaly ? 'true' : 'false'}
-            onClick={onSelect}
+            onClick={() => onSelect(lieu.id)}
             role="button"
             tabIndex={0}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onSelect(); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onSelect(lieu.id); }}
             className={`${cardBgClass} ${statusClass} lieu-card ${isInProgress ? 'is-in-progress' : ''} relative p-4 rounded-lg shadow transition-[opacity] duration-200 text-left w-full group flex flex-col h-full dark:ring-1 dark:ring-slate-700/50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900`}
         >
             {hasAnomaly && (
@@ -92,3 +94,8 @@ export const LieuCard: React.FC<LieuCardProps> = ({ lieu, onSelect, activeFilter
         </motion.div>
     );
 };
+
+/** Mémoïsée : une carte ne se re-rend que si SON lieu, le filtre de
+ *  catégorie, les filtres d'audit ou le référentiel changent (pas à chaque
+ *  frappe dans la recherche du tableau de bord). */
+export const LieuCard = React.memo(LieuCardComponent);

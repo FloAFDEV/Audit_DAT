@@ -1,8 +1,9 @@
-import React, { lazy, useEffect } from 'react';
+import React, { lazy } from 'react';
 import { Lieu, AuditModule, Station, Direction, DAT, Equipment, ECA, AuditModuleType, ModeData, Pr, EcaData, PMRFloorAdhesiveData, CognitivePictogramData, PrZone, SignageReference } from '../types';
 import LieuSelector from './LieuSelector';
 import { isPmrEcaType, canEcaBeNotApplicable } from '../data/eca_data';
-import { getPrCaisseRemovalBlocker } from '../store';
+import { getPrCaisseRemovalBlocker, AppState } from '../store';
+import type { useAppHandlers } from '../hooks/useAppHandlers';
 
 // Dynamically import components for code splitting
 const ModuleSelector = lazy(() => import('./ModuleSelector'));
@@ -23,11 +24,42 @@ const T1PlanQuartierAudit = lazy(() => import('./T1PlanQuartierAudit'));
 const StatsPage = lazy(() => import('./StatsPage'));
 
 
-interface AppRouterProps {
+/** Actions du store transmises telles quelles aux écrans (références
+ *  stables : les sélectionner ne provoque aucun rendu supplémentaire). */
+export const ROUTER_STORE_ACTIONS = [
+    'setActiveFilter', 'setIsStatsViewActive',
+    'selectLieu', 'selectModule', 'selectStation', 'selectDirection', 'selectDat', 'selectPrZone', 'selectEquipment', 'selectEca',
+    'handleDatStatusChange', 'handleDatCommentChange', 'handleAddDat', 'handleRemoveDat', 'handleUpdateDatName',
+    'handlePrAdhesiveStatusChange', 'handlePrAdhesiveCommentChange', 'handleAddPrCaisseAuto', 'handleRemovePrCaisseAuto',
+    'handleEcaAdhesiveStatusChange', 'handleEcaAdhesiveCommentChange', 'handleSetEcaNotApplicable', 'handleAddEca', 'handleUpdateEca', 'handleRemoveEca',
+    'handlePmrFloorAdhesiveStatusChange', 'handlePmrFloorAdhesiveCommentChange', 'handlePmrFloorAdhesivePhotoChange',
+    'handlePmrFloorAdhesivePhotoCapture', 'handlePmrFloorAdhesivePhotoNoteChange', 'handlePmrFloorAdhesivePhotoRotationChange',
+    'handleAddPlanQuartierOccurrence', 'handleRemovePlanQuartierOccurrence', 'handlePlanQuartierOccurrenceStatusChange',
+    'handlePlanQuartierOccurrenceCommentChange', 'handlePlanQuartierOccurrenceLocationChange', 'handlePlanQuartierMeasuredDimensionsChange',
+    'handlePlanQuartierNewConstat', 'handlePlanQuartierMarkChecked', 'handlePlanQuartierCommentChange',
+    'handleCognitivePictogramStatusChange', 'handleCognitivePictogramCommentChange', 'handleAddCognitivePictogramAccessPoint',
+    'handleRemoveCognitivePictogramAccessPoint', 'handleUpdateCognitivePictogramAccessPointName',
+    'handleSignaletiqueStatusChange', 'handleSignaletiqueCommentChange', 'handleSignaletiquePhotoChange',
+    'handleSignaletiquePhotoCapture', 'handleSignaletiqueStationCommentChange',
+] as const satisfies ReadonlyArray<keyof AppState>;
+
+export type RouterStoreActions = Pick<AppState, typeof ROUTER_STORE_ACTIONS[number]>;
+
+/** Sélecteur des actions du routeur (à combiner avec useShallow). */
+export const selectRouterStoreActions = (state: AppState): RouterStoreActions => {
+    const actions = {} as RouterStoreActions;
+    for (const key of ROUTER_STORE_ACTIONS) (actions as Record<string, unknown>)[key] = state[key];
+    return actions;
+};
+
+type AppHandlers = ReturnType<typeof useAppHandlers>['handlers'];
+
+interface AppRouterProps extends RouterStoreActions {
     isStatsViewActive: boolean;
-    // Data props
+    isSignaletiqueActive: boolean;
     lieux: Lieu[];
     signageReferences: SignageReference[];
+    activeFilter: AppState['activeFilter'];
     selectedLieu: Lieu | null | undefined;
     selectedModule: AuditModule | null | undefined;
     selectedStation: Station | null | undefined;
@@ -36,91 +68,32 @@ interface AppRouterProps {
     selectedPrZone: PrZone | null | undefined;
     selectedEquipment: Equipment | null | undefined;
     selectedEca: ECA | null | undefined;
-    
-    // Handlers and state from App/Zustand
-    // This allows the router to be stateless and just handle rendering logic
-    // while the main App component manages all state logic.
-    activeFilter: any;
-    setActiveFilter: any;
-    setIsStatsViewActive: any;
-    selectLieu: any;
-    selectModule: any;
-    selectStation: any;
-    selectDirection: any;
-    selectDat: any;
-    selectPrZone: any;
-    selectEquipment: any;
-    selectEca: any;
-    
-    handleDatStatusChange: any;
-    handleDatCommentChange: any;
-    handleResetDatRequest: any;
-    handleAddDat: any;
-    handleRemoveDat: any;
-    handleUpdateDatName: any;
 
-    handlePrAdhesiveStatusChange: any;
-    handleAddPrCaisseAuto: () => Promise<void>;
-    handleRemovePrCaisseAuto: (equipmentId: string) => Promise<void>;
-    handlePrAdhesiveCommentChange: any;
-    handleResetPrAdhesiveRequest: any;
+    // Demandes de réinitialisation (confirmation + toast) liées à la sélection courante.
+    handleResetDatRequest: () => void;
+    handleResetPrAdhesiveRequest: () => void;
+    handleResetEcaAdhesiveRequest: () => void;
+    handleResetPmrFloorAdhesiveRequest: () => void;
+    handleResetCognitivePictogramRequest: () => void;
+    handleResetSignaletiqueRequest: () => void;
+    handleResetPlanQuartierRequest: () => void;
 
-    handleEcaAdhesiveStatusChange: any;
-    handleEcaAdhesiveCommentChange: any;
-    handleResetEcaAdhesiveRequest: any;
-    handleSetEcaNotApplicable: any;
-    handleAddEca: any;
-    handleUpdateEca: any;
-    handleRemoveEca: any;
+    // Équipements Station : noms des props des formulaires.
+    onPhotoNoteChange: AppState['handleSignaletiquePhotoNoteChange'];
+    onPhotoRotationChange: AppState['handleSignaletiquePhotoRotationChange'];
+    onFieldChange: AppState['handleSignaletiqueFieldChange'];
 
-    handlePmrFloorAdhesiveStatusChange: any;
-    handlePmrFloorAdhesiveCommentChange: any;
-    handlePmrFloorAdhesivePhotoChange: any;
-    handlePmrFloorAdhesivePhotoCapture: any;
-    handlePmrFloorAdhesivePhotoNoteChange: any;
-    handlePmrFloorAdhesivePhotoRotationChange: any;
-    handleResetPmrFloorAdhesiveRequest: any;
-
-    handleAddPlanQuartierOccurrence: any;
-    handleRemovePlanQuartierOccurrence: any;
-    handlePlanQuartierOccurrenceStatusChange: any;
-    handlePlanQuartierOccurrenceCommentChange: any;
-    handlePlanQuartierOccurrenceLocationChange: any;
-    handlePlanQuartierMeasuredDimensionsChange: any;
-    handlePlanQuartierNewConstat: any;
-    handlePlanQuartierMarkChecked: any;
-    handlePlanQuartierCommentChange: any;
-    handleResetPlanQuartierRequest: any;
-
-    handleCognitivePictogramStatusChange: any;
-    handleCognitivePictogramCommentChange: any;
-    handleResetCognitivePictogramRequest: any;
-    handleAddCognitivePictogramAccessPoint: any;
-    handleRemoveCognitivePictogramAccessPoint: any;
-    handleUpdateCognitivePictogramAccessPointName: any;
-
-    handleSignaletiqueStatusChange: any;
-    handleSignaletiqueCommentChange: any;
-    handleSignaletiquePhotoChange: any;
-    handleSignaletiquePhotoCapture: any;
-    handleSignaletiqueStationCommentChange: any;
-    onPhotoNoteChange: any;
-    onPhotoRotationChange: any;
-    onFieldChange: any;
-    handleResetSignaletiqueRequest: any;
-    setIsSignaletiqueActive: any;
-    isSignaletiqueActive: boolean;
-
-    onExportByCategory: any;
-    onExportByModuleType: any;
-    onExportAll: any;
-    onExportCurrentView: any;
-    onExportJson: any;
-    onImportJson: any;
-    onResetCategory: any;
-    onResetByModuleType: any;
-    onResetAll: any;
-    onRequestLogout: any;
+    // Tableau de bord.
+    onExportByCategory: AppHandlers['handleExportByCategory'];
+    onExportByModuleType: AppHandlers['handleExportByModuleType'];
+    onExportAll: AppHandlers['handleExportAll'];
+    onExportCurrentView: AppHandlers['handleExportCurrentView'];
+    onExportJson: AppHandlers['handleExportJson'];
+    onImportJson: AppHandlers['handleImportJson'];
+    onResetCategory: AppHandlers['handleResetCategoryRequest'];
+    onResetByModuleType: AppHandlers['handleResetByModuleTypeRequest'];
+    onResetAll: AppHandlers['handleResetAllRequest'];
+    onRequestLogout: () => void;
 }
 
 const AppRouter: React.FC<AppRouterProps> = (props) => {

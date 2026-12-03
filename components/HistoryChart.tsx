@@ -9,10 +9,11 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
-import { HistoryEntry } from '../types';
+import type { HistoryChartPoint } from '../utils/archivePaging';
 
 interface HistoryChartProps {
-  data: HistoryEntry[];
+  /** Du plus récent au plus ancien (ordre des archives). */
+  data: HistoryChartPoint[];
 }
 
 const CustomTooltip = ({ active, payload, label }: any) => {

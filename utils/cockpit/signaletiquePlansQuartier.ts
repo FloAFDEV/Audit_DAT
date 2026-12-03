@@ -22,6 +22,7 @@ import { readStationEquipmentModule } from './stationEquipmentReader';
 import { isModuleInCurrentScope } from '../moduleScope';
 import { isDefect } from './signaletiqueStationIndex';
 import { dirKeyOf } from '../signaletiqueDirections';
+import { jsonClone } from '../jsonClone';
 
 export interface SignaletiquePlanQuartier {
     lieuName: string;
@@ -74,7 +75,7 @@ export const summarizeSignaletiqueCensus = (plans: SignaletiquePlanQuartier[]): 
  *  module Équipements Station n'y garde que ses plans de quartier ; les
  *  données d'origine ne sont jamais modifiées. */
 export const lieuxForPlanQuartierExport = (lieux: Lieu[]): Lieu[] => {
-    const copy: Lieu[] = JSON.parse(JSON.stringify(lieux));
+    const copy: Lieu[] = jsonClone(lieux);
     return copy.flatMap(lieu => {
         const modules = lieu.modules.flatMap(module => {
             if (module.type === AuditModuleType.PLAN_QUARTIER) return [module];

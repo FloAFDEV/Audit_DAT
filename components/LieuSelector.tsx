@@ -78,7 +78,8 @@ const LieuSelector: React.FC<LieuSelectorProps> = (props) => {
         onExportAll, onExportCurrentView, onExportJson, onImportJson, onResetCategory, onResetByModuleType, onResetAll, onRequestLogout 
     } = props;
     
-    const { activeAuditFilters, setIsStatsViewActive } = useAuditStore();
+    const activeAuditFilters = useAuditStore(s => s.activeAuditFilters);
+    const setIsStatsViewActive = useAuditStore(s => s.setIsStatsViewActive);
     const gridRef = useRef<HTMLDivElement>(null);
     const activeBadgeRef = useBadgePulse(activeFilter);
     // Zustand (pas useState) : ce composant est entièrement démonté/remonté en
@@ -425,7 +426,7 @@ const LieuSelector: React.FC<LieuSelectorProps> = (props) => {
                 >
                     <AnimatePresence mode="popLayout">
                         {orderedLieuxForDisplay.map((lieu) => (
-                            <LieuCard key={lieu.id} lieu={lieu} onSelect={() => onSelectLieu(lieu.id)} activeFilter={activeFilter} />
+                            <LieuCard key={lieu.id} lieu={lieu} onSelect={onSelectLieu} activeFilter={activeFilter} />
                         ))}
                     </AnimatePresence>
                 </motion.div>

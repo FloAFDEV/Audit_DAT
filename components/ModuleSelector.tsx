@@ -16,7 +16,8 @@ interface ModuleSelectorProps {
 }
 
 const ModuleSelector: React.FC<ModuleSelectorProps> = ({ lieu, onSelectModule, onBack }) => {
-    const { activeAuditFilters, activeFilter } = useAuditStore();
+    const activeAuditFilters = useAuditStore(s => s.activeAuditFilters);
+    const activeFilter = useAuditStore(s => s.activeFilter);
     
     const sortedModules = useMemo(() => {
         let modulesToDisplay = [...lieu.modules];

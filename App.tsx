@@ -5,9 +5,10 @@ import { pageVariants } from './hooks/motion/transitions';
 import useAuditStore from './store';
 import { preloadCognitivePictograms } from './utils/cognitivePictogramPreload';
 import Login from './components/Login';
-import AppRouter from './components/AppRouter';
+import AppRouter, { selectRouterStoreActions } from './components/AppRouter';
+import { useShallow } from 'zustand/react/shallow';
 import { Breadcrumbs } from './components/Breadcrumbs';
-import { AuditModuleType, Pr, EcaData, ModeData, Lieu, AuditModule, Station, Direction, DAT, Equipment, ECA, AuditCategory, PMRFloorAdhesiveData, EcaEquipmentType, CognitivePictogramData, PrZone } from './types';
+import { AuditModuleType, Pr, EcaData, ModeData, Station, Direction, DAT } from './types';
 import ConfirmationModal from './components/ConfirmationModal';
 import ReminderModal from './components/ReminderModal';
 import AboutModal from './components/AboutModal';
@@ -121,8 +122,20 @@ const App: React.FC = () => {
     const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
     const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
     
-    // State selectors from Zustand store
-    const store = useAuditStore();
+    // Sélecteurs ciblés : App ne se re-rend que pour l'état qu'elle affiche
+    // ou transmet (lieux, référentiel, sélection, indicateurs d'écran) —
+    // pas pour la recherche du tableau de bord, les filtres d'audit, le thème…
+    const store = useAuditStore(useShallow(s => ({
+        init: s.init, login: s.login, logout: s.logout, navigate: s.navigate,
+        isLoading: s.isLoading, initError: s.initError, isAuthenticated: s.isAuthenticated,
+        isStatsViewActive: s.isStatsViewActive, isSignaletiqueActive: s.isSignaletiqueActive,
+        lieux: s.lieux, signageReferences: s.signageReferences, activeFilter: s.activeFilter,
+        selectedLieuId: s.selectedLieuId, selectedModuleId: s.selectedModuleId,
+        selectedStationId: s.selectedStationId, selectedDirectionId: s.selectedDirectionId,
+        selectedDatId: s.selectedDatId, selectedPrZoneId: s.selectedPrZoneId,
+        selectedEquipmentId: s.selectedEquipmentId, selectedEcaId: s.selectedEcaId,
+    })));
+    const routerActions = useAuditStore(useShallow(selectRouterStoreActions));
 
     // Initialize data on app load
     useEffect(() => {
@@ -253,8 +266,9 @@ const App: React.FC = () => {
                         selectedPrZone={selectedPrZone}
                         selectedEquipment={selectedEquipment}
                         selectedEca={selectedEca}
-                        // Pass state and handlers
-                        {...store}
+                        signageReferences={store.signageReferences}
+                        activeFilter={store.activeFilter}
+                        {...routerActions}
                         // Pass request handlers separately from the hook
                         handleResetDatRequest={() => handlers.handleResetDatRequest(selectedDat)}
                         handleResetPrAdhesiveRequest={() => handlers.handleResetPrAdhesiveRequest(selectedEquipment)}
@@ -263,14 +277,9 @@ const App: React.FC = () => {
                         handleResetCognitivePictogramRequest={() => handlers.handleResetCognitivePictogramRequest(selectedModule)}
                         handleResetSignaletiqueRequest={() => handlers.handleResetSignaletiqueRequest(selectedStation)}
                         handleResetPlanQuartierRequest={() => handlers.handleResetPlanQuartierRequest(selectedModule)}
-                        handleSignaletiqueStatusChange={handlers.handleSignaletiqueStatusChange}
-                        handleSignaletiqueCommentChange={handlers.handleSignaletiqueCommentChange}
-                        handleSignaletiquePhotoChange={handlers.handleSignaletiquePhotoChange}
-                        handleSignaletiqueStationCommentChange={handlers.handleSignaletiqueStationCommentChange}
                         onPhotoNoteChange={handlers.handleSignaletiquePhotoNoteChange}
                         onPhotoRotationChange={handlers.handleSignaletiquePhotoRotationChange}
                         onFieldChange={handlers.handleSignaletiqueFieldChange}
-                        setIsSignaletiqueActive={handlers.setIsSignaletiqueActive}
                         onExportByCategory={handlers.handleExportByCategory}
                         onExportByModuleType={handlers.handleExportByModuleType}
                         onExportAll={handlers.handleExportAll}

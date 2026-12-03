@@ -65,6 +65,27 @@ export default defineConfig(({ mode }) => {
           },
         }),
       ],
+      build: {
+        rollupOptions: {
+          output: {
+            // Bibliothèques stables isolées du code applicatif : une mise à
+            // jour de l'app ne change que ses propres fichiers, les vendors
+            // gardent leur nom haché — le service worker ne retélécharge que
+            // ce qui a changé. Tous restent chargés au démarrage (imports
+            // statiques, modulepreload) et précachés : rien ne devient
+            // paresseux, le hors-connexion est inchangé. exceljs, recharts
+            // et les écrans déjà chargés à la demande ne sont pas concernés.
+            manualChunks(id) {
+              if (!id.includes('/node_modules/')) return undefined;
+              if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'vendor-react';
+              if (/\/node_modules\/(motion|motion-dom|motion-utils|framer-motion)\//.test(id)) return 'vendor-motion';
+              if (/\/node_modules\/gsap\//.test(id)) return 'vendor-gsap';
+              if (/\/node_modules\/dexie\//.test(id)) return 'vendor-dexie';
+              return undefined;
+            },
+          },
+        },
+      },
       resolve: {
         alias: {
           '@': path.resolve(__dirname, '.'),

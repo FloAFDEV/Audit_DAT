@@ -10,6 +10,7 @@ import { logEvent } from '../utils/eventLog';
 import { CheckCircle, RefreshCw, XCircle, Download } from 'lucide-react';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { ModuleIcon } from '../components/ModuleIcon';
+import { jsonClone } from '../utils/jsonClone';
 
 interface ReminderOptions {
     titlePrefix: string;
@@ -39,7 +40,9 @@ const Bold: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 );
 
 export const useAppHandlers = () => {
-    const store = useAuditStore();
+    // Aucun abonnement : l'état est lu au moment de l'action (toujours le
+    // plus récent), App ne se re-rend donc pas pour chaque changement du getStore().
+    const getStore = useAuditStore.getState;
     const [showSuccessAnimation, setShowSuccessAnimation] = useState(false);
     const [isReminderModalOpen, setIsReminderModalOpen] = useState(false);
     const [reminderOptions, setReminderOptions] = useState<ReminderOptions | null>(null);
@@ -94,7 +97,7 @@ export const useAppHandlers = () => {
     // --- EXPORT HANDLERS ---
     
     const handleExportByCategory = (category: AuditCategory) => {
-        const filteredLieux = getLieuxForCategory(store.lieux, category);
+        const filteredLieux = getLieuxForCategory(getStore().lieux, category);
         const categoryConfig = AUDIT_CATEGORIES.find(c => c.key === category);
         const categoryLabel = categoryConfig?.label || category;
         handleCsvExportFlow(filteredLieux, `export-${slugify(categoryLabel)}`, `La catégorie "${categoryLabel}" a été exportée.`, categoryConfig, { 
@@ -108,8 +111,8 @@ export const useAppHandlers = () => {
     const handleExportByModuleType = (moduleType: AuditModuleType) => {
         // Plans de quartier : y compris ceux audités dans Équipements Station (T1).
         const filteredLieux = moduleType === AuditModuleType.PLAN_QUARTIER
-            ? lieuxForPlanQuartierExport(store.lieux)
-            : JSON.parse(JSON.stringify(store.lieux)).map((lieu: Lieu) => {
+            ? lieuxForPlanQuartierExport(getStore().lieux)
+            : jsonClone(getStore().lieux).map((lieu: Lieu) => {
                 lieu.modules = lieu.modules.filter(m => m.type === moduleType);
                 return lieu;
             }).filter((lieu: Lieu) => lieu.modules.length > 0);
@@ -126,7 +129,7 @@ export const useAppHandlers = () => {
     };
     
     const handleExportAll = () => {
-        handleCsvExportFlow(store.lieux, 'export-reseau-complet', "Toutes les données ont été exportées.", undefined, { 
+        handleCsvExportFlow(getStore().lieux, 'export-reseau-complet', "Toutes les données ont été exportées.", undefined, { 
             titlePrefix: "Finaliser l'exportation du",
             titleSubject: "Réseau complet",
             reminderDescription: React.createElement(React.Fragment, null, "Pour le suivi du ", React.createElement(Bold, null, "prochain audit"), ", ajoutez un ", React.createElement(Bold, null, "rappel"), " à votre ", React.createElement(Bold, null, "calendrier"), "."),
@@ -135,7 +138,7 @@ export const useAppHandlers = () => {
     };
 
     const handleExportCurrentView = () => {
-        const { lieux, activeFilter, activeAuditFilters } = store;
+        const { lieux, activeFilter, activeAuditFilters } = getStore();
         if (activeFilter === 'ALL' && activeAuditFilters.length === 0) { handleExportAll(); return; }
 
         let lieuxToExport = [...lieux];
@@ -176,7 +179,7 @@ export const useAppHandlers = () => {
 
     // --- IMPORT HANDLER ---
     const handleImportJson = (fileContent: string) => {
-        const promise = store.handleImportJsonData(fileContent);
+        const promise = getStore().handleImportJsonData(fileContent);
         const loadingIcon = React.createElement('div', { className: "animate-spin rounded-full h-5 w-5 border-t-2 border-b-2 border-indigo-500" });
         const successIcon = React.createElement('div', { className: "h-full w-full rounded-full bg-teal-500 flex items-center justify-center" }, React.createElement(CheckCircle, { className: "h-5 w-5 text-white" }));
         const errorIcon = React.createElement('div', { className: "h-full w-full rounded-full bg-red-500 flex items-center justify-center" }, React.createElement(XCircle, { className: "h-6 w-6 text-white" }));
@@ -186,7 +189,7 @@ export const useAppHandlers = () => {
     // --- RESET HANDLERS ---
     const handleResetCategoryRequest = (category: AuditCategory) => {
         const categoryConfig = AUDIT_CATEGORIES.find(c => c.key === category)!;
-        const promise = store.handleResetCategory(category);
+        const promise = getStore().handleResetCategory(category);
         const loadingIcon = React.createElement('div', { className: "animate-spin rounded-full h-5 w-5 border-t-2 border-b-2 border-indigo-500" });
         const successIcon = React.createElement(CategoryIcon, { categoryConfig: categoryConfig, size: "md" });
         const errorIcon = React.createElement('div', { className: "h-full w-full rounded-full bg-red-500 flex items-center justify-center" }, React.createElement(XCircle, { className: "h-6 w-6 text-white" }));
@@ -195,7 +198,7 @@ export const useAppHandlers = () => {
 
     const handleResetByModuleTypeRequest = (moduleType: AuditModuleType) => {
         const moduleConfig = AUDIT_MODULES_CONFIG.find(c => c.type === moduleType)!;
-        const promise = store.handleResetByModuleType(moduleType);
+        const promise = getStore().handleResetByModuleType(moduleType);
         const loadingIcon = React.createElement('div', { className: "animate-spin rounded-full h-5 w-5 border-t-2 border-b-2 border-indigo-500" });
         const successIcon = React.createElement(ModuleIcon, { type: moduleType });
         const errorIcon = React.createElement('div', { className: "h-full w-full rounded-full bg-red-500 flex items-center justify-center" }, React.createElement(XCircle, { className: "h-6 w-6 text-white" }));
@@ -209,14 +212,14 @@ export const useAppHandlers = () => {
     };
 
     const handleResetAllRequest = () => {
-        const promise = store.handleResetAll();
+        const promise = getStore().handleResetAll();
         const loadingIcon = React.createElement('div', { className: "animate-spin rounded-full h-5 w-5 border-t-2 border-b-2 border-indigo-500" });
         const successIcon = React.createElement('div', { className: "h-full w-full rounded-full bg-blue-500 flex items-center justify-center" }, React.createElement(RefreshCw, { className: "h-5 w-5 text-white" }));
         const errorIcon = React.createElement('div', { className: "h-full w-full rounded-full bg-red-500 flex items-center justify-center" }, React.createElement(XCircle, { className: "h-6 w-6 text-white" }));
         showPromiseToast(promise, { icon: loadingIcon, title: "Réinitialisation en cours...", message: "Toutes les données sont en cours de réinitialisation." }, { icon: successIcon, title: "Réinitialisation terminée", message: "Toutes les données ont été réinitialisées." }, { icon: errorIcon, title: "Erreur", message: "La réinitialisation a échoué." }, triggerSuccessAnimation);
     };
 
-    const createResetHandler = (itemName: string, selectedItem: any, resetAction: () => Promise<void>) => {
+    const createResetHandler = (itemName: string, selectedItem: { name?: string; stationName?: string } | null | undefined, resetAction: () => Promise<void>) => {
         const promise = resetAction();
         const loadingIcon = React.createElement('div', { className: "animate-spin rounded-full h-5 w-5 border-t-2 border-b-2 border-indigo-500" });
         const successIcon = React.createElement('div', { className: "h-full w-full rounded-full bg-teal-500 flex items-center justify-center" }, React.createElement(CheckCircle, { className: "h-5 w-5 text-white" }));
@@ -242,21 +245,16 @@ export const useAppHandlers = () => {
         handlers: {
             handleExportByCategory, handleExportByModuleType, handleExportAll, handleExportCurrentView, handleExportJson, handleImportJson,
             handleResetCategoryRequest, handleResetByModuleTypeRequest, handleResetAllRequest,
-            handleResetDatRequest: (selectedDat: DAT | null | undefined) => createResetHandler('DAT', selectedDat, store.handleResetDat),
-            handleResetPrAdhesiveRequest: (selectedEquipment: Equipment | null | undefined) => createResetHandler('Équipement', selectedEquipment, store.handleResetPrAdhesive),
-            handleResetEcaAdhesiveRequest: (selectedEca: ECA | null | undefined) => createResetHandler('ECA', selectedEca, store.handleResetEcaAdhesive),
-            handleResetPmrFloorAdhesiveRequest: (selectedModule: AuditModule | null | undefined) => createResetHandler('Adhésifs Sol PMR', selectedModule?.data, store.handleResetPmrFloorAdhesive),
-            handleResetCognitivePictogramRequest: (selectedModule: AuditModule | null | undefined) => createResetHandler('Pictogrammes', selectedModule?.data, store.handleResetCognitivePictogram),
-            handleResetSignaletiqueRequest: (station: Station | null | undefined) => createResetHandler('Signalétique', station, store.handleResetSignaletique),
-            handleResetPlanQuartierRequest: (selectedModule: AuditModule | null | undefined) => createResetHandler('Plans de quartier', selectedModule?.data, store.handleResetPlanQuartier),
-            handleSignaletiqueStatusChange: store.handleSignaletiqueStatusChange,
-            handleSignaletiqueCommentChange: store.handleSignaletiqueCommentChange,
-            handleSignaletiquePhotoChange: store.handleSignaletiquePhotoChange,
-            handleSignaletiqueStationCommentChange: store.handleSignaletiqueStationCommentChange,
-            handleSignaletiquePhotoNoteChange: store.handleSignaletiquePhotoNoteChange,
-            handleSignaletiquePhotoRotationChange: store.handleSignaletiquePhotoRotationChange,
-            handleSignaletiqueFieldChange: store.handleSignaletiqueFieldChange,
-            setIsSignaletiqueActive: store.setIsSignaletiqueActive,
+            handleResetDatRequest: (selectedDat: DAT | null | undefined) => createResetHandler('DAT', selectedDat, getStore().handleResetDat),
+            handleResetPrAdhesiveRequest: (selectedEquipment: Equipment | null | undefined) => createResetHandler('Équipement', selectedEquipment, getStore().handleResetPrAdhesive),
+            handleResetEcaAdhesiveRequest: (selectedEca: ECA | null | undefined) => createResetHandler('ECA', selectedEca, getStore().handleResetEcaAdhesive),
+            handleResetPmrFloorAdhesiveRequest: (selectedModule: AuditModule | null | undefined) => createResetHandler('Adhésifs Sol PMR', selectedModule?.data, getStore().handleResetPmrFloorAdhesive),
+            handleResetCognitivePictogramRequest: (selectedModule: AuditModule | null | undefined) => createResetHandler('Pictogrammes', selectedModule?.data, getStore().handleResetCognitivePictogram),
+            handleResetSignaletiqueRequest: (station: Station | null | undefined) => createResetHandler('Signalétique', station, getStore().handleResetSignaletique),
+            handleResetPlanQuartierRequest: (selectedModule: AuditModule | null | undefined) => createResetHandler('Plans de quartier', selectedModule?.data, getStore().handleResetPlanQuartier),
+            handleSignaletiquePhotoNoteChange: getStore().handleSignaletiquePhotoNoteChange,
+            handleSignaletiquePhotoRotationChange: getStore().handleSignaletiquePhotoRotationChange,
+            handleSignaletiqueFieldChange: getStore().handleSignaletiqueFieldChange,
         },
         modalState: {
             isReminderModalOpen, reminderOptions, pendingExport,
