@@ -17,6 +17,7 @@ import {
     AgentIdentity, ApplyResult, ConsolidationPlan, StoredObservation,
     applyCurrentState, buildBaselineObservations, buildExchangeFile, diffObservations, planConsolidation,
 } from './consolidate';
+import { jsonClone } from '../jsonClone';
 
 const AGENT_STORAGE_KEY = 'auditref-agent';
 
@@ -99,7 +100,7 @@ export interface ConsolidationOutcome {
  * arbre d'audit sont écrits dans une seule transaction.
  */
 export const consolidateExchangeFiles = async (lieux: Lieu[], files: { name: string; content: string }[]): Promise<ConsolidationOutcome> => {
-    const working: Lieu[] = JSON.parse(JSON.stringify(lieux));
+    const working: Lieu[] = jsonClone(lieux);
     let outcome: ConsolidationOutcome | undefined;
     await db.transaction('rw', [db.observations, db.lieux], async () => {
         // Constats locaux non journalisés : ils participent à l'arbitrage

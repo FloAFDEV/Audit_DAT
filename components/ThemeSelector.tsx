@@ -3,7 +3,8 @@ import useAuditStore from '../store';
 import { Sun, Moon } from 'lucide-react';
 
 const ThemeSelector: React.FC = () => {
-    const { theme, setTheme } = useAuditStore();
+    const theme = useAuditStore(s => s.theme);
+    const setTheme = useAuditStore(s => s.setTheme);
 
     const toggleTheme = () => {
         setTheme(theme === 'light' ? 'dark' : 'light');

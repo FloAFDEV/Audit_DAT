@@ -1,7 +1,7 @@
 // components/cockpit/HistoriqueView.tsx
 // Section « Historique » du cockpit — archives des audits + journal d'événements.
 // Contenu déplacé depuis StatsPage (onglet history), fonctionnellement identique.
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
     Archive, History, Trash2, ScrollText, RotateCcw, Upload, Download,
     PlusCircle, MinusCircle, Scale, Database, AlertTriangle, LucideIcon,
@@ -14,6 +14,7 @@ import ConfirmDeleteModal from '../ConfirmDeleteModal';
 import MaintenanceListModal from '../MaintenanceListModal';
 import { generateMaintenanceSummary } from '../../utils/maintenanceGenerator';
 import { HistoryChart } from '../HistoryChart';
+import { ARCHIVE_PAGE_SIZE, ArchiveCursor, HistoryChartPoint, readEventsPage, readHistoryChartPoints, readHistoryPage } from '../../utils/archivePaging';
 import toast from 'react-hot-toast';
 
 interface HistoryListProps {
@@ -21,16 +22,48 @@ interface HistoryListProps {
 }
 
 const HistoryList: React.FC<HistoryListProps> = ({ onViewSnapshot }) => {
+    // Pagination (utils/archivePaging.ts) : seules les archives affichées
+    // sont chargées avec leur instantané ; la courbe lit date/score/titre
+    // de toutes les archives sans garder les instantanés en mémoire.
     const [history, setHistory] = useState<HistoryEntry[]>([]);
+    const [chartPoints, setChartPoints] = useState<HistoryChartPoint[]>([]);
+    const [next, setNext] = useState<ArchiveCursor | null>(null);
+    const [isLoadingMore, setIsLoadingMore] = useState(false);
     const [entryToDelete, setEntryToDelete] = useState<HistoryEntry | null>(null);
 
-    const loadHistory = () => {
-        db.history.orderBy('date').reverse().toArray().then(setHistory);
-    };
+    /** (Re)charge la courbe et les `count` archives les plus récentes. */
+    const loadHistory = useCallback(async (count: number) => {
+        try {
+            const [points, page] = await Promise.all([
+                readHistoryChartPoints(),
+                readHistoryPage(null, Math.max(count, ARCHIVE_PAGE_SIZE)),
+            ]);
+            setChartPoints(points);
+            setHistory(page.items);
+            setNext(page.next);
+        } catch (error) {
+            console.error('Échec de lecture des archives :', error);
+        }
+    }, []);
 
     useEffect(() => {
-        loadHistory();
-    }, []);
+        void loadHistory(ARCHIVE_PAGE_SIZE);
+    }, [loadHistory]);
+
+    const loadMore = async () => {
+        if (!next) return;
+        setIsLoadingMore(true);
+        try {
+            const page = await readHistoryPage(next);
+            setHistory(prev => [...prev, ...page.items]);
+            setNext(page.next);
+        } catch (error) {
+            console.error('Échec de lecture des archives :', error);
+            toast.error('Impossible de charger les archives suivantes — réessayez.');
+        } finally {
+            setIsLoadingMore(false);
+        }
+    };
 
     // Fermée seulement après la suppression réussie ; un échec reste
     // affiché dans la fenêtre (rien n'est annoncé comme supprimé).
@@ -43,7 +76,7 @@ const HistoryList: React.FC<HistoryListProps> = ({ onViewSnapshot }) => {
                 throw new Error("Échec de la suppression de l'archive — réessayez. L'archive est conservée.");
             }
             setEntryToDelete(null);
-            loadHistory();
+            await loadHistory(history.length);
         }
     };
 
@@ -78,7 +111,7 @@ const HistoryList: React.FC<HistoryListProps> = ({ onViewSnapshot }) => {
 
     return (
         <>
-            <HistoryChart data={history} />
+            <HistoryChart data={chartPoints} />
 
             <div className="space-y-4">
                 {history.map((entry) => {
@@ -136,6 +169,14 @@ const HistoryList: React.FC<HistoryListProps> = ({ onViewSnapshot }) => {
                 })}
             </div>
 
+            {next && (
+                <LoadMoreButton
+                    onClick={loadMore}
+                    isLoading={isLoadingMore}
+                    label={`Afficher les archives plus anciennes (${history.length} sur ${chartPoints.length})`}
+                />
+            )}
+
             <ConfirmDeleteModal
                 items={entryToDelete ? [`Archive — ${entryToDelete.title ?? ''}`] : null}
                 onCancel={() => setEntryToDelete(null)}
@@ -179,17 +220,54 @@ const formatEventDate = (iso: string) => {
 };
 
 const EventJournal: React.FC = () => {
+    // Pagination par curseur (utils/archivePaging.ts), filtre appliqué à la
+    // lecture : chaque groupe affiche ses événements les plus récents.
     const [events, setEvents] = useState<AppEvent[]>([]);
     const [filter, setFilter] = useState<string>('ALL');
+    const [next, setNext] = useState<ArchiveCursor | null>(null);
+    const [isLoadingMore, setIsLoadingMore] = useState(false);
+    /** Le journal contient au moins un événement (tous groupes confondus). */
+    const [hasAnyEvent, setHasAnyEvent] = useState(false);
+    const request = useRef(0);
+
+    const activeGroup = EVENT_TYPE_GROUPS.find(g => g.key === filter);
+    const activeTypes = !activeGroup || activeGroup.key === 'ALL' ? null : activeGroup.types;
 
     useEffect(() => {
-        db.events.orderBy('date').reverse().toArray().then(setEvents).catch(err => {
+        const id = ++request.current;
+        readEventsPage(activeTypes, null).then(page => {
+            if (id !== request.current) return; // filtre changé entre-temps
+            setEvents(page.items);
+            setNext(page.next);
+            if (page.items.length > 0) setHasAnyEvent(true);
+        }).catch(err => {
             console.error("Échec de lecture du journal d'événements :", err);
-            setEvents([]);
+            if (id === request.current) { setEvents([]); setNext(null); }
         });
+    }, [activeTypes]);
+
+    useEffect(() => {
+        db.events.count().then(n => setHasAnyEvent(n > 0)).catch(() => undefined);
     }, []);
 
-    if (events.length === 0) {
+    const loadMore = async () => {
+        if (!next) return;
+        const id = request.current;
+        setIsLoadingMore(true);
+        try {
+            const page = await readEventsPage(activeTypes, next);
+            if (id !== request.current) return;
+            setEvents(prev => [...prev, ...page.items]);
+            setNext(page.next);
+        } catch (err) {
+            console.error("Échec de lecture du journal d'événements :", err);
+            toast.error('Impossible de charger les événements suivants — réessayez.');
+        } finally {
+            setIsLoadingMore(false);
+        }
+    };
+
+    if (!hasAnyEvent) {
         return (
             <div className="text-center py-12 text-gray-500 dark:text-slate-400">
                 <ScrollText className="w-12 h-12 mx-auto mb-3 opacity-50" />
@@ -199,8 +277,6 @@ const EventJournal: React.FC = () => {
         );
     }
 
-    const activeGroup = EVENT_TYPE_GROUPS.find(g => g.key === filter);
-    const filtered = !activeGroup || activeGroup.key === 'ALL' ? events : events.filter(e => activeGroup.types.includes(e.type));
 
     return (
         <div className="space-y-4">
@@ -220,11 +296,11 @@ const EventJournal: React.FC = () => {
                 ))}
             </div>
 
-            {filtered.length === 0 ? (
+            {events.length === 0 ? (
                 <p className="text-center py-8 text-sm text-slate-500 dark:text-slate-400">Aucun événement dans cette catégorie.</p>
             ) : (
                 <ul className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-white dark:bg-slate-800">
-                    {filtered.map(event => {
+                    {events.map(event => {
                         const Icon = EVENT_ICON[event.type] ?? ScrollText;
                         const isError = event.type === 'PERSISTENCE_ERROR';
                         return (
@@ -245,9 +321,26 @@ const EventJournal: React.FC = () => {
                     })}
                 </ul>
             )}
+            {next && (
+                <LoadMoreButton onClick={loadMore} isLoading={isLoadingMore} label={`Afficher les événements plus anciens (${events.length} affichés)`} />
+            )}
         </div>
     );
 };
+
+const LoadMoreButton: React.FC<{ onClick: () => void; isLoading: boolean; label: string }> = ({ onClick, isLoading, label }) => (
+    <div className="flex justify-center pt-4">
+        <button
+            type="button"
+            onClick={onClick}
+            disabled={isLoading}
+            aria-busy={isLoading}
+            className="inline-flex min-h-11 items-center rounded-md px-4 py-2.5 text-sm font-medium text-teal-800 ring-1 ring-inset ring-teal-700 hover:bg-teal-50 disabled:opacity-60 dark:text-teal-300 dark:ring-teal-400 dark:hover:bg-slate-800 transition-colors"
+        >
+            {isLoading ? 'Chargement…' : label}
+        </button>
+    </div>
+);
 
 const HistoriqueView: React.FC = () => {
     const [modalContent, setModalContent] = useState<{ title: string; items: MaintenanceItem[] } | null>(null);

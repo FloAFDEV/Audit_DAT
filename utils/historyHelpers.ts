@@ -2,12 +2,13 @@
 import { AuditModule, AuditModuleType, ModeData, Pr, EcaData, PMRFloorAdhesiveData, CognitivePictogramData, PlanQuartierData, AdhesiveStatus, FloorAdhesiveStatus } from '../types';
 import { getPrAdhesives, getEcaAdhesiveOccurrences, readEcaAdhesiveStatus, getEquipmentAdhesives } from '../data/adhesives';
 import { isModuleInCurrentScope } from './moduleScope';
+import { jsonClone } from './jsonClone';
 
 /**
  * Deeply clones an object and removes photo data to save space.
  */
 export const sanitizeDataForHistory = (data: any): any => {
-    const cloned = JSON.parse(JSON.stringify(data));
+    const cloned = jsonClone(data);
 
     // Recursive function to find and delete photo_base64
     const stripPhotos = (obj: any) => {

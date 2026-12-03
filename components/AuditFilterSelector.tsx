@@ -17,7 +17,10 @@ interface AuditFilterSelectorProps {
 }
 
 export const AuditFilterSelector: React.FC<AuditFilterSelectorProps> = ({ availableAuditTypes }) => {
-    const { activeAuditFilters, setActiveAuditFilters, lieux, activeFilter } = useAuditStore();
+    const activeAuditFilters = useAuditStore(s => s.activeAuditFilters);
+    const setActiveAuditFilters = useAuditStore(s => s.setActiveAuditFilters);
+    const lieux = useAuditStore(s => s.lieux);
+    const activeFilter = useAuditStore(s => s.activeFilter);
 
     const handleToggleFilter = (type: AuditModuleType) => {
         const newFilters = activeAuditFilters.includes(type)
