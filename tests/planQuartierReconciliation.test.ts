@@ -140,13 +140,33 @@ describe('Reynerie, Bagatelle, La Vache — inventaire confirmé par le responsa
         expect(d.occurrences[0].comment).toMatch(/Plastifié/);
     });
 
-    it('La Vache : exactement 2 PDQ 78×100 en édicules distincts, sans contexte totem', async () => {
-        const d = pdq(await freshSeeded(), 'La Vache', 'B');
+    it('La Vache : exactement 2 PDQ 78×100 plastifiés, chacun sur un totem d\'édicule, localisations distinctes', async () => {
+        const lieux = await freshSeeded();
+        const d = pdq(lieux, 'La Vache', 'B');
         expect(d.occurrences).toHaveLength(2);
-        expect(d.occurrences.every(o => o.modelId === 'pdq-78x100' && !o.implantationContext)).toBe(true);
-        expect(new Set(d.occurrences.map(o => o.location)).size).toBe(2);
-        expect(d.occurrences.map(o => o.location)).toEqual(['Édicule côté gare d\'échange bus', 'Édicule côté square, rue Verlaine']);
-        expect(pdq(await freshSeeded(), 'La Vache', 'C').occurrences).toEqual([]); // la ligne C (future) n'hérite de rien
+        expect(d.occurrences.every(o => o.modelId === 'pdq-78x100' && o.implantationContext === 'totem' && o.comment === 'Plastifié')).toBe(true);
+        expect(d.occurrences.map(o => o.location)).toEqual(['Totem — édicule côté gare d\'échange bus', 'Totem — édicule côté square, rue Verlaine']);
+        expect(pdq(lieux, 'La Vache', 'C').occurrences).toEqual([]); // la ligne C (future) n'hérite de rien
+    });
+
+    it('La Vache, base semée avant la confirmation (sans support) : totem renseigné sur les 2 occurrences existantes, rien d\'autre ; idempotent', async () => {
+        let lieux = await freshSeeded();
+        const d0 = pdq(lieux, 'La Vache', 'B');
+        // État antérieur : aucun support, édicules en localisation seule ; un constat + historique sur la première.
+        d0.occurrences[0].location = 'Édicule côté gare d\'échange bus'; delete d0.occurrences[0].implantationContext;
+        d0.occurrences[1].location = 'Édicule côté square, rue Verlaine'; delete d0.occurrences[1].implantationContext;
+        d0.occurrences[0].status = AdhesiveStatus.OK; d0.occurrences[0].comment = 'Vu : bon état';
+        d0.occurrences[0].previousConstats = [{ status: AdhesiveStatus.Absent, constatedAt: '2026-01-01T00:00:00.000Z' }];
+        d0.occurrences[0].photos = [{ id: 'ph-1', base64: 'x' }];
+        const ids = d0.occurrences.map(o => o.id);
+        delete d0.seedMarkers;
+        for (const o of d0.occurrences) delete o.seedKey;
+        for (let i = 0; i < 4; i++) lieux = (await reconcilePlanQuartier(lieux)).lieux;
+        const d = pdq(lieux, 'La Vache', 'B');
+        expect(d.occurrences.map(o => o.id)).toEqual(ids); // aucun doublon, mêmes identifiants
+        expect(d.occurrences.every(o => o.implantationContext === 'totem')).toBe(true);
+        expect(d.occurrences.map(o => o.location)).toEqual(['Totem — édicule côté gare d\'échange bus', 'Totem — édicule côté square, rue Verlaine']);
+        expect([d.occurrences[0].status, d.occurrences[0].comment, d.occurrences[0].previousConstats?.length, d.occurrences[0].photos?.length]).toEqual([AdhesiveStatus.OK, 'Vu : bon état', 1, 1]);
     });
 
     it('Bagatelle, installation neuve : exactement 3 PDQ 78×100 (2 sur totem, 1 sur caisson d\'ascenseur)', async () => {

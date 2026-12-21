@@ -266,6 +266,32 @@ const applyBagatelleInventoryFix = (lieux: Lieu[]): boolean => {
     return changed;
 };
 
+/**
+ * La Vache (B) — confirmé : les 2 plans 78×100 sont sur des TOTEMS situés dans
+ * les édicules (les bases semées avant cette confirmation n'ont aucun support
+ * technique). Une seule fois par base (marqueur `fix:la-vache-totem`) : le
+ * support `totem` est renseigné sur les deux occurrences EXISTANTES, repérées
+ * par leur édicule ; localisation, commentaire, identifiants, constats, photos
+ * et historiques sont conservés. Aucune occurrence créée ni supprimée. Mute `lieux`.
+ */
+export const PDQ_FIX_LA_VACHE = 'fix:la-vache-totem';
+const applyLaVacheTotemFix = (lieux: Lieu[]): boolean => {
+    let changed = false;
+    for (const module of pdqModulesOf(lieux, 'B', 'La Vache')) {
+        const data = module.data as PlanQuartierData;
+        if (data.seedMarkers?.includes(PDQ_FIX_LA_VACHE)) continue;
+        for (const o of data.occurrences) {
+            if (o.modelId === 'pdq-78x100' && !o.implantationContext && /édicule/i.test(o.location ?? '')) {
+                o.implantationContext = 'totem';
+                if (!/^Totem/i.test(o.location ?? '')) o.location = `Totem — ${(o.location ?? '').replace(/^É/, 'é')}`;
+            }
+        }
+        addMarker(data, PDQ_FIX_LA_VACHE);
+        changed = true;
+    }
+    return changed;
+};
+
 /** Lignes dont le semis est piloté par le registre (seedKey / seedMarkers). */
 const PDQ_SEEDED_LINES: ReadonlySet<string> = new Set(['A', 'B', 'C']);
 
@@ -335,6 +361,7 @@ export const seedPlanQuartierInitialInventory = (lieux: Lieu[], report?: PlanQua
     const now = new Date().toISOString();
     let changed = false;
     if (applyBagatelleInventoryFix(lieux)) changed = true;
+    if (applyLaVacheTotemFix(lieux)) changed = true;
 
     type OccurrenceSpec = Pick<PlanQuartierOccurrence, 'comment' | 'location' | 'measuredDimensions' | 'implantationContext'> & { key: string };
     const groups = new Map<string, { line: string; stationName: string; modelId: string; specs: OccurrenceSpec[] }>();

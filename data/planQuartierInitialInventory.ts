@@ -87,10 +87,10 @@ export const PLAN_QUARTIER_INITIAL_INVENTORY: PlanQuartierInitialEntry[] = [
     { stationName: 'Bagatelle', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Totem — vers Balma-Gramont', implantationContext: 'totem', comment: 'Plastifié · rue Henri Desbals' },
     // Reynerie (confirmé) : 1 plan 78×100 plastifié sur totem ; localisation exacte à préciser au relevé.
     { stationName: 'Reynerie', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Totem', implantationContext: 'totem', comment: 'Plastifié · localisation exacte à préciser au relevé' },
-    // La Vache (B, confirmé) : 2 plans 78×100 plastifiés, physiquement distincts, en ÉDICULE
-    // (aucun contexte technique affirmé : ce ne sont pas des totems).
-    { stationName: 'La Vache', line: 'B', modelId: 'pdq-78x100', quantity: 1, location: 'Édicule côté gare d\'échange bus', comment: 'Plastifié' },
-    { stationName: 'La Vache', line: 'B', modelId: 'pdq-78x100', quantity: 1, location: 'Édicule côté square, rue Verlaine', comment: 'Plastifié' },
+    // La Vache (B, confirmé) : 2 plans 78×100 plastifiés, physiquement distincts,
+    // chacun sur un TOTEM situé dans un édicule extérieur (l'édicule reste dans la localisation).
+    { stationName: 'La Vache', line: 'B', modelId: 'pdq-78x100', quantity: 1, location: 'Totem — édicule côté gare d\'échange bus', implantationContext: 'totem', comment: 'Plastifié' },
+    { stationName: 'La Vache', line: 'B', modelId: 'pdq-78x100', quantity: 1, location: 'Totem — édicule côté square, rue Verlaine', implantationContext: 'totem', comment: 'Plastifié' },
     { stationName: 'Mermoz', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Totem', implantationContext: 'totem' },
     { stationName: 'Mermoz', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Ascenseur extérieur', implantationContext: 'ascenseur-exterieur' },
     { stationName: 'Patte d\'Oie', line: 'A', modelId: 'pdq-78x100', quantity: 2, location: 'Totem', implantationContext: 'totem' },
