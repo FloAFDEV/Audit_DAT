@@ -21,6 +21,8 @@ const isT1PlanQuartierContext = (category: AuditCategory | 'ALL' | undefined, ac
 const isPendingDatModule = (module: AuditModule): boolean =>
     module.type === AuditModuleType.DAT && isDatCataloguePending(module.line);
 
+import { pdqSharedOwnerLine, pdqSharedStatusText } from './pdqSharedStations';
+
 export enum ProgressStatus {
     NotStarted = 'NotStarted',
     InProgress = 'InProgress',
@@ -379,7 +381,8 @@ export function getModuleProgress(module: AuditModule) {
     if (module.type === AuditModuleType.PLAN_QUARTIER) {
         const pdq = module.data as PlanQuartierData;
         if (!pdq.occurrences.some(o => o.status !== AdhesiveStatus.NotApplicable)) {
-            statusText = pdq.lastCheckedAt ? 'Contrôlée — aucun plan de quartier' : 'Non renseigné';
+            const owner = pdqSharedOwnerLine(module.line, pdq.stationName);
+            statusText = owner ? pdqSharedStatusText(owner) : pdq.lastCheckedAt ? 'Contrôlée — aucun plan de quartier' : 'Non renseigné';
         }
     }
 

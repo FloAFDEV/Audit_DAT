@@ -75,7 +75,7 @@ describe('Visibilité : toutes les stations ont un module Plans de quartier', ()
 
     it('« Non renseigné » (jamais vérifié) ≠ « Contrôlée, aucun plan » ; aucun exemplaire fictif', async () => {
         const lieux = await freshSeeded();
-        for (const name of ['Bellefontaine', 'Reynerie', 'Mirail-Université', 'Fontaine-Lestang']) {
+        for (const name of ['Bellefontaine', 'Mirail-Université', 'Fontaine-Lestang']) {
             const m = pdqModule(lieux, name, 'A');
             expect((m.data as PlanQuartierData).occurrences).toEqual([]);
             expect(getModuleProgress(m).statusText).toBe('Non renseigné');
@@ -119,55 +119,96 @@ describe('Ajout d\'un premier plan depuis une station vide', () => {
     });
 });
 
-describe('Bagatelle : 2 plans (1 classique + 1 sur caisson), 2 totems physiques non déduits', () => {
-    it('installation neuve : 2 plans, contexte « ascenseur-exterieur » conservé, aucun contexte affirmé pour le classique', async () => {
+/** Base telle que la laissait la PR #221 : un totem vierge retiré, l'autre rendu « support à confirmer ». */
+const withPr221Bagatelle = (lieux: Lieu[]): Lieu[] => {
+    const d = pdq(lieux, 'Bagatelle', 'A');
+    const now = new Date().toISOString();
+    d.occurrences = [
+        { id: 'pr-kept', modelId: 'pdq-78x100', status: AdhesiveStatus.NotChecked, location: 'Support à confirmer sur le terrain', comment: 'Plan classique — rattachement au support non confirmé', constatedAt: now, discoveredAt: now },
+        { id: 'pr-asc', modelId: 'pdq-78x100', status: AdhesiveStatus.NotChecked, location: 'Ascenseur extérieur', implantationContext: 'ascenseur-exterieur', seedKey: 'A|Bagatelle|pdq-78x100#1', constatedAt: now, discoveredAt: now },
+    ];
+    d.seedMarkers = ['fix:bagatelle-2-plans', 'slot:A|Bagatelle|pdq-78x100#0', 'slot:A|Bagatelle|pdq-78x100#1'];
+    return lieux;
+};
+const ctxs = (d: PlanQuartierData) => d.occurrences.map(o => o.implantationContext ?? 'aucun').sort();
+
+describe('Reynerie, Bagatelle, La Vache — inventaire confirmé par le responsable métier', () => {
+    it('Reynerie : exactement 1 PDQ 78×100 plastifié sur totem', async () => {
+        const d = pdq(await freshSeeded(), 'Reynerie', 'A');
+        expect(d.occurrences).toHaveLength(1);
+        expect(d.occurrences[0]).toMatchObject({ modelId: 'pdq-78x100', implantationContext: 'totem', status: AdhesiveStatus.NotChecked });
+        expect(d.occurrences[0].comment).toMatch(/Plastifié/);
+    });
+
+    it('La Vache : exactement 2 PDQ 78×100 en édicules distincts, sans contexte totem', async () => {
+        const d = pdq(await freshSeeded(), 'La Vache', 'B');
+        expect(d.occurrences).toHaveLength(2);
+        expect(d.occurrences.every(o => o.modelId === 'pdq-78x100' && !o.implantationContext)).toBe(true);
+        expect(new Set(d.occurrences.map(o => o.location)).size).toBe(2);
+        expect(d.occurrences.map(o => o.location)).toEqual(['Édicule côté gare d\'échange bus', 'Édicule côté square, rue Verlaine']);
+        expect(pdq(await freshSeeded(), 'La Vache', 'C').occurrences).toEqual([]); // la ligne C (future) n'hérite de rien
+    });
+
+    it('Bagatelle, installation neuve : exactement 3 PDQ 78×100 (2 sur totem, 1 sur caisson d\'ascenseur)', async () => {
         const d = pdq(await freshSeeded(), 'Bagatelle', 'A');
-        expect(d.occurrences).toHaveLength(2);
-        expect(d.occurrences.map(o => o.implantationContext)).toEqual([undefined, 'ascenseur-exterieur']);
-        expect(d.occurrences.every(o => o.status === AdhesiveStatus.NotChecked)).toBe(true);
+        expect(d.occurrences).toHaveLength(3);
+        expect(d.occurrences.every(o => o.modelId === 'pdq-78x100' && o.status === AdhesiveStatus.NotChecked)).toBe(true);
+        expect(ctxs(d)).toEqual(['ascenseur-exterieur', 'totem', 'totem']);
+        expect(d.occurrences.map(o => o.location).filter(l => /Basso Cambo|Balma-Gramont/.test(l ?? ''))).toHaveLength(2);
     });
 
-    it('base existante (2 totems + 1 ascenseur, vierges) : ramenée à 2 plans, idempotent sur plusieurs démarrages', async () => {
+    it('Bagatelle, base d\'avant la PR #221 (2 totems + 1 ascenseur) : inchangée à 3, identifiants conservés, idempotent', async () => {
         let lieux = asLegacy(withOldBagatelle(await generateInitialLieuxDataAsync()));
-        for (let i = 0; i < 4; i++) {
-            const r = await reconcilePlanQuartier(lieux);
-            lieux = r.lieux;
-        }
-        const d = pdq(lieux, 'Bagatelle', 'A');
-        expect(d.occurrences).toHaveLength(2);
-        expect(d.occurrences.filter(o => o.implantationContext === 'ascenseur-exterieur')).toHaveLength(1);
-        expect(d.occurrences.filter(o => o.implantationContext === 'totem')).toHaveLength(0);
-        expect(d.occurrences.find(o => o.id === 'old-asc')).toBeDefined();
-    });
-
-    it('jamais de suppression automatique d\'un plan déjà constaté : conservé, conflit signalé au journal (une seule fois)', async () => {
-        await resetDb();
-        let lieux = asLegacy(withOldBagatelle(await generateInitialLieuxDataAsync()));
-        const d0 = pdq(lieux, 'Bagatelle', 'A');
-        d0.occurrences[0].status = AdhesiveStatus.OK;
-        d0.occurrences[1].comment = 'Vu sur le totem nord';
-        for (let i = 0; i < 3; i++) {
-            const r = await reconcilePlanQuartier(lieux);
-            lieux = r.lieux;
-            await logPlanQuartierSeedReport(r.seedReport);
-        }
+        for (let i = 0; i < 4; i++) lieux = (await reconcilePlanQuartier(lieux)).lieux;
         const d = pdq(lieux, 'Bagatelle', 'A');
         expect(d.occurrences).toHaveLength(3);
-        expect(d.occurrences[0].status).toBe(AdhesiveStatus.OK);
-        expect(d.occurrences[1].comment).toBe('Vu sur le totem nord');
-        const events = (await db.events.toArray()).filter(e => e.entityId === 'pdq-seed-bagatelle-3-plans');
-        expect(events).toHaveLength(1);
+        expect(d.occurrences.map(o => o.id).sort()).toEqual(['old-asc', 'old-t1', 'old-t2']);
+        expect(ctxs(d)).toEqual(['ascenseur-exterieur', 'totem', 'totem']);
     });
 
-    it('un plan ajouté ensuite sur le terrain n\'est jamais retiré par la correction', async () => {
+    it('Bagatelle, base issue de la PR #221 (2 plans) : le 3e est rétabli sans doublon, l\'occurrence conservée garde son identifiant', async () => {
+        let lieux = withPr221Bagatelle(await freshSeeded());
+        for (let i = 0; i < 4; i++) lieux = (await reconcilePlanQuartier(lieux)).lieux;
+        const d = pdq(lieux, 'Bagatelle', 'A');
+        expect(d.occurrences).toHaveLength(3);
+        expect(ctxs(d)).toEqual(['ascenseur-exterieur', 'totem', 'totem']);
+        const kept = d.occurrences.find(o => o.id === 'pr-kept')!;
+        expect(kept.implantationContext).toBe('totem');
+        expect(kept.comment).not.toMatch(/non confirmé/);
+        expect(d.occurrences.find(o => o.id === 'pr-asc')).toBeDefined();
+        expect(new Set(d.occurrences.map(o => o.seedKey)).size).toBe(3);
+    });
+
+    it('Bagatelle, base issue de la PR #221 avec constat, observation et historique : tout est conservé', async () => {
+        let lieux = withPr221Bagatelle(await freshSeeded());
+        const kept = pdq(lieux, 'Bagatelle', 'A').occurrences[0];
+        kept.status = AdhesiveStatus.ToBeReplaced; kept.comment = 'Cadre abîmé';
+        kept.previousConstats = [{ status: AdhesiveStatus.OK, constatedAt: '2026-01-01T00:00:00.000Z' }];
+        for (let i = 0; i < 3; i++) lieux = (await reconcilePlanQuartier(lieux)).lieux;
+        const d = pdq(lieux, 'Bagatelle', 'A');
+        const after = d.occurrences.find(o => o.id === 'pr-kept')!;
+        expect([after.status, after.comment, after.previousConstats?.length, after.implantationContext]).toEqual([AdhesiveStatus.ToBeReplaced, 'Cadre abîmé', 1, 'totem']);
+        expect(d.occurrences).toHaveLength(3);
+    });
+
+    it('un plan supprimé volontairement après la correction n\'est jamais restauré, sur plusieurs démarrages', async () => {
+        let lieux = (await reconcilePlanQuartier(withPr221Bagatelle(await freshSeeded()))).lieux;
+        const d = pdq(lieux, 'Bagatelle', 'A');
+        const victim = d.occurrences.find(o => o.implantationContext === 'totem' && o.id !== 'pr-kept')!;
+        d.occurrences = d.occurrences.filter(o => o.id !== victim.id);
+        for (let i = 0; i < 4; i++) lieux = (await reconcilePlanQuartier(lieux)).lieux;
+        expect(pdq(lieux, 'Bagatelle', 'A').occurrences).toHaveLength(2);
+        expect(pdq(lieux, 'Bagatelle', 'A').occurrences.some(o => o.id === victim.id)).toBe(false);
+    });
+
+    it('un plan ajouté ensuite sur le terrain n\'est jamais retiré (pas de 4e créé par la correction)', async () => {
         let lieux = (await reconcilePlanQuartier(asLegacy(withOldBagatelle(await generateInitialLieuxDataAsync())))).lieux;
         const d = pdq(lieux, 'Bagatelle', 'A');
         const now = new Date().toISOString();
         d.occurrences.push({ id: 'ajout-terrain-1', modelId: 'pdq-78x100', status: AdhesiveStatus.NotChecked, location: 'Totem', implantationContext: 'totem', constatedAt: now, discoveredAt: now });
-        d.occurrences.push({ id: 'ajout-terrain-2', modelId: 'pdq-78x100', status: AdhesiveStatus.NotChecked, location: 'Totem', implantationContext: 'totem', constatedAt: now, discoveredAt: now });
         for (let i = 0; i < 3; i++) lieux = (await reconcilePlanQuartier(lieux)).lieux;
-        expect(pdq(lieux, 'Bagatelle', 'A').occurrences.map(o => o.id)).toEqual(expect.arrayContaining(['ajout-terrain-1', 'ajout-terrain-2']));
         expect(pdq(lieux, 'Bagatelle', 'A').occurrences).toHaveLength(4);
+        expect(pdq(lieux, 'Bagatelle', 'A').occurrences.some(o => o.id === 'ajout-terrain-1')).toBe(true);
     });
 });
 
@@ -227,7 +268,7 @@ describe('Bases antérieures, sauvegardes anciennes, imports', () => {
         let lieux = asLegacy(reference);
         const ro = pdq(lieux, 'Roseraie', 'A').occurrences[0];
         ro.status = AdhesiveStatus.ToBeReplaced; ro.comment = 'Cadre fissuré'; ro.previousConstats = [{ status: AdhesiveStatus.OK, constatedAt: '2026-01-01T00:00:00.000Z' }];
-        const perso = pdq(lieux, 'Reynerie', 'A');
+        const perso = pdq(lieux, 'Mirail-Université', 'A');
         perso.occurrences.push({ id: 'perso-1', adHocLabel: 'Plan mural', adHocSupport: 'autre', status: AdhesiveStatus.Absent, comment: 'saisi terrain', constatedAt: '2026-02-02T00:00:00.000Z', discoveredAt: '2026-02-02T00:00:00.000Z' });
         const before = JSON.stringify(lieux.flatMap(l => l.modules).filter(m => m.type === AuditModuleType.PLAN_QUARTIER).map(m => (m.data as PlanQuartierData).occurrences.map(o => [o.id, o.status, o.comment, o.location, o.previousConstats])));
         const sizes: number[] = [];
@@ -244,7 +285,7 @@ describe('Bases antérieures, sauvegardes anciennes, imports', () => {
         expect(after.replace(/"[0-9a-f-]{36}"/g, '"id"')).toBe(before.replace(/"[0-9a-f-]{36}"/g, '"id"'));
         const rose = pdq(lieux, 'Roseraie', 'A').occurrences[0];
         expect([rose.status, rose.comment, rose.previousConstats?.length]).toEqual([AdhesiveStatus.ToBeReplaced, 'Cadre fissuré', 1]);
-        expect(pdq(lieux, 'Reynerie', 'A').occurrences.map(o => o.id)).toEqual(['perso-1']);
+        expect(pdq(lieux, 'Mirail-Université', 'A').occurrences.map(o => o.id)).toEqual(['perso-1']);
         // Chaque plan catalogué issu de l'inventaire est rattaché à son emplacement, une seule fois.
         const keys = lieux.flatMap(l => l.modules).filter(m => m.type === AuditModuleType.PLAN_QUARTIER)
             .flatMap(m => (m.data as PlanQuartierData).occurrences.map(o => o.seedKey).filter(Boolean));
@@ -268,10 +309,9 @@ describe('Bases antérieures, sauvegardes anciennes, imports', () => {
         expect(parsed.lieux).toBeDefined();
         let lieux = parsed.lieux;
         for (let i = 0; i < 3; i++) lieux = (await reconcilePlanQuartier(lieux)).lieux;
-        expect(pdq(lieux, 'Bagatelle', 'A').occurrences).toHaveLength(2);
+        expect(pdq(lieux, 'Bagatelle', 'A').occurrences).toHaveLength(3);
         const total = (ls: Lieu[]) => ls.flatMap(l => l.modules).filter(m => m.type === AuditModuleType.PLAN_QUARTIER).reduce((s, m) => s + (m.data as PlanQuartierData).occurrences.length, 0);
-        // La référence porte l'ancien Bagatelle (3 plans, 1 vierge en trop) : un plan de moins après correction.
-        expect(total(lieux)).toBe(total(reference) - 1);
+                expect(total(lieux)).toBe(total(reference));
     });
 
     it('un export courant se réimporte à l\'identique (registre inclus) puis reste stable', async () => {
@@ -282,7 +322,30 @@ describe('Bases antérieures, sauvegardes anciennes, imports', () => {
         let relieux = again.lieux;
         for (let i = 0; i < 3; i++) relieux = (await reconcilePlanQuartier(relieux)).lieux;
         const counts = (ls: Lieu[]) => Object.fromEntries(ls.flatMap(l => l.modules).filter(m => m.type === AuditModuleType.PLAN_QUARTIER).map(m => [m.id, (m.data as PlanQuartierData).occurrences.length]));
-        expect(counts(relieux)).toEqual(counts(lieux));
+        const ca = counts(relieux), cb = counts(lieux);
+        const diff = Object.keys({ ...ca, ...cb }).filter(k => ca[k] !== cb[k]).map(k => [k, ca[k], cb[k]]);
+        expect(diff).toEqual([]);
+    });
+});
+
+describe('Jean-Jaurès : plans volontairement portés par la ligne A', () => {
+    it('le module B n\'est ni « Non renseigné » ni dupliqué ; rien n\'est migré de A vers B ; stable après redémarrages', async () => {
+        let lieux = await freshSeeded();
+        for (let i = 0; i < 3; i++) lieux = (await reconcilePlanQuartier(lieux)).lieux;
+        const a = pdq(lieux, 'Jean-Jaurès', 'A').occurrences;
+        const idsA = a.map(o => o.id);
+        expect(a.length).toBeGreaterThan(0);
+        expect(pdq(lieux, 'Jean-Jaurès', 'B').occurrences).toEqual([]);
+        const statusB = getModuleProgress(pdqModule(lieux, 'Jean-Jaurès', 'B')).statusText;
+        expect(statusB).not.toBe('Non renseigné');
+        expect(statusB).toMatch(/ligne A/);
+        // Le module A garde ses plans, les mêmes identifiants.
+        expect(pdq(lieux, 'Jean-Jaurès', 'A').occurrences.map(o => o.id)).toEqual(idsA);
+        // Aucun double comptage : le patrimoine compte les plans de la station une seule fois.
+        const index = buildPatrimoineIndex(lieux, refs);
+        const total = lieux.flatMap(l => l.modules).filter(m => m.type === AuditModuleType.PLAN_QUARTIER && !m.isFuture)
+            .reduce((sum, m) => sum + (m.data as PlanQuartierData).occurrences.length, 0);
+        expect([...index.byReference.values()].filter(u => refs.find(r => r.id === u.referenceId)?.auditType === 'PDQ').reduce((sum, u) => sum + u.installedCount, 0)).toBe(total);
     });
 });
 
@@ -323,45 +386,69 @@ describe('Correspondances (Jean-Jaurès, La Vache, François Verdier, Marengo-SN
     });
 });
 
-describe('Blagnac — ligne C : identifiants uniques', () => {
-    const blagnacPdq = (lieux: Lieu[]) => lieux.flatMap(l => l.modules).filter(m => m.type === AuditModuleType.PLAN_QUARTIER && (m.data as PlanQuartierData).stationName === 'Blagnac');
+describe('Blagnac — identifiants de modules uniques (C, T1, LAE ; DAT et Plans de quartier)', () => {
+    const blagnacLieu = (lieux: Lieu[]) => lieux.find(l => l.modules.some(m => m.type === AuditModuleType.PLAN_QUARTIER && (m.data as PlanQuartierData).stationName === 'Blagnac' && m.line === 'C'))!;
+    const kindOf = (lieu: Lieu, type: AuditModuleType) => lieu.modules.filter(m => m.type === type);
+    const dupes = (ids: (string | undefined)[]) => ids.filter((x, i) => x && ids.indexOf(x) !== i);
 
-    it('installation neuve : le module de la ligne C a ses propres identifiants ; T1 et LAE inchangés', async () => {
-        const mods = blagnacPdq(await generateInitialLieuxDataAsync());
-        const byLine = Object.fromEntries(mods.map(m => [m.line, m]));
-        expect(byLine.C.id).toBe(BLAGNAC_PDQ_LINE_C_MODULE_ID);
-        expect((byLine.C.data as PlanQuartierData).id).toBe('pdq-data-sta-hub-bla-c');
-        expect(byLine.TRAM.id).toBe(BLAGNAC_PDQ_LEGACY_MODULE_ID);
-        expect(byLine.AEROPORT.id).toBe(BLAGNAC_PDQ_LEGACY_MODULE_ID);
+    it('installation neuve : plus aucune collision (module.id et data.id), contenu inchangé', async () => {
+        const raw = await generateInitialLieuxDataAsync();
+        expect(dupes(blagnacLieu(raw).modules.map(m => m.id)).length).toBeGreaterThan(0); // collision avérée à la source
+        const lieux = (await reconcilePlanQuartier(raw)).lieux;
+        const lieu = blagnacLieu(lieux);
+        expect(dupes(lieu.modules.map(m => m.id))).toEqual([]);
+        expect(dupes(lieu.modules.map(m => (m.data as { id?: string }).id))).toEqual([]);
+        const all = lieux.flatMap(l => l.modules);
+        expect(dupes(all.map(m => m.id))).toEqual([]);
+        expect(dupes(all.map(m => (m.data as { id?: string }).id))).toEqual([]);
+        // Le module de la ligne C garde sa convention historique.
+        expect(kindOf(lieu, AuditModuleType.PLAN_QUARTIER).find(m => m.line === 'C')!.id).toBe(BLAGNAC_PDQ_LINE_C_MODULE_ID);
     });
 
-    it('base existante : seul le module C est renommé ; exemplaires, historique et photos suivent ; idempotent ; T1/LAE intacts', async () => {
+    it('base existante : renommage non destructif — occurrences, historiques et photos suivent ; idempotent ; contenu patrimonial intact', async () => {
         await resetDb();
-        const fresh = await generateInitialLieuxDataAsync();
-        const legacy: Lieu[] = JSON.parse(JSON.stringify(fresh));
-        const mods = blagnacPdq(legacy);
-        const c = mods.find(m => m.line === 'C')!;
-        c.id = BLAGNAC_PDQ_LEGACY_MODULE_ID; (c.data as PlanQuartierData).id = 'pdq-data-sta-hub-bla';
+        const legacy: Lieu[] = JSON.parse(JSON.stringify(await generateInitialLieuxDataAsync()));
+        const lieu0 = blagnacLieu(legacy);
+        const pdqOf = (line: string) => kindOf(lieu0, AuditModuleType.PLAN_QUARTIER).find(m => m.line === line)!;
         const now = new Date().toISOString();
-        (c.data as PlanQuartierData).occurrences.push({ id: 'occ-c-1', modelId: 'pdq-78x100', status: AdhesiveStatus.OK, comment: 'relevé C', constatedAt: now, discoveredAt: now, previousConstats: [{ status: AdhesiveStatus.Absent, constatedAt: now }] });
-        const others = JSON.stringify(mods.filter(m => m.line !== 'C'));
-        const lieuId = legacy.find(l => l.modules.includes(c))!.id;
-        await db.photos.add({ id: 'photo-1', lieuId, moduleId: BLAGNAC_PDQ_LEGACY_MODULE_ID, itemId: 'occ-c-1' } as any);
-        await db.photos.add({ id: 'photo-autre', lieuId, moduleId: BLAGNAC_PDQ_LEGACY_MODULE_ID, itemId: 'autre-item' } as any);
+        const occ = (id: string, comment: string) => ({ id, modelId: 'pdq-78x100', status: AdhesiveStatus.OK, comment, constatedAt: now, discoveredAt: now, previousConstats: [{ status: AdhesiveStatus.Absent, constatedAt: now }] });
+        const c = pdqOf('C'); c.id = BLAGNAC_PDQ_LEGACY_MODULE_ID; (c.data as PlanQuartierData).id = 'pdq-data-sta-hub-bla';
+        (c.data as PlanQuartierData).occurrences.push(occ('occ-c-1', 'relevé C') as any);
+        (pdqOf('TRAM').data as PlanQuartierData).occurrences.push(occ('occ-t1-1', 'relevé T1') as any, occ('occ-t1-2', 'relevé T1 bis') as any);
+        (pdqOf('AEROPORT').data as PlanQuartierData).occurrences.push(occ('occ-lae-1', 'relevé LAE') as any);
+        const lieuId = lieu0.id;
+        const before = JSON.stringify(legacy.flatMap(l => l.modules).filter(m => m.type === AuditModuleType.PLAN_QUARTIER && (m.data as PlanQuartierData).stationName === 'Blagnac')
+            .map(m => [m.line, (m.data as PlanQuartierData).occurrences.map(o => [o.id, o.status, o.comment, o.previousConstats?.length])]).sort());
+        for (const [id, itemId] of [['photo-c', 'occ-c-1'], ['photo-t1', 'occ-t1-1'], ['photo-lae', 'occ-lae-1'], ['photo-autre', 'autre-item']]) {
+            await db.photos.add({ id, lieuId, moduleId: BLAGNAC_PDQ_LEGACY_MODULE_ID, itemId } as any);
+        }
 
         let result = await reconcilePlanQuartier(legacy);
         await relinkPhotosToModule(result.moduleRenames);
+        const firstPass = JSON.stringify(result.lieux);
         for (let i = 0; i < 3; i++) result = await reconcilePlanQuartier(result.lieux);
-        const after = blagnacPdq(result.lieux);
-        const cAfter = after.find(m => m.line === 'C')!;
-        expect(cAfter.id).toBe(BLAGNAC_PDQ_LINE_C_MODULE_ID);
-        expect((cAfter.data as PlanQuartierData).occurrences.find(o => o.id === 'occ-c-1')).toMatchObject({ status: AdhesiveStatus.OK, comment: 'relevé C' });
-        expect(JSON.stringify(after.filter(m => m.line !== 'C'))).toBe(others);
-        expect((await db.photos.get('photo-1'))!.moduleId).toBe(BLAGNAC_PDQ_LINE_C_MODULE_ID);
+        expect(result.moduleRenames).toEqual([]);
+        const lieu = blagnacLieu(result.lieux);
+        expect(dupes(lieu.modules.map(m => m.id))).toEqual([]);
+        expect(dupes(lieu.modules.map(m => (m.data as { id?: string }).id))).toEqual([]);
+
+        const after = JSON.stringify(result.lieux.flatMap(l => l.modules).filter(m => m.type === AuditModuleType.PLAN_QUARTIER && (m.data as PlanQuartierData).stationName === 'Blagnac')
+            .map(m => [m.line, (m.data as PlanQuartierData).occurrences.map(o => [o.id, o.status, o.comment, o.previousConstats?.length])]).sort());
+        expect(after).toBe(before); // aucune occurrence perdue, dupliquée ou modifiée
+        // Chaque photo reste rattachée au module qui porte son occurrence.
+        const pdqIdOf = (line: string) => kindOf(lieu, AuditModuleType.PLAN_QUARTIER).find(m => m.line === line)!.id;
+        expect((await db.photos.get('photo-c'))!.moduleId).toBe(pdqIdOf('C'));
+        expect((await db.photos.get('photo-t1'))!.moduleId).toBe(pdqIdOf('TRAM'));
+        expect((await db.photos.get('photo-lae'))!.moduleId).toBe(pdqIdOf('AEROPORT'));
         expect((await db.photos.get('photo-autre'))!.moduleId).toBe(BLAGNAC_PDQ_LEGACY_MODULE_ID);
-        // Désormais un identifiant par module de la ligne C et du T1 (le conflit T1 / LAE reste à arbitrer).
-        const ids = after.map(m => m.id);
-        expect(ids.filter(id => id === BLAGNAC_PDQ_LINE_C_MODULE_ID)).toHaveLength(1);
+        expect(JSON.stringify(result.lieux)).toBe(firstPass); // stable
+    });
+
+    it('ancienne sauvegarde : un lieu sans collision n\'est jamais touché', async () => {
+        const lieux = (await reconcilePlanQuartier(await generateInitialLieuxDataAsync())).lieux;
+        const snapshot = JSON.stringify(lieux.filter(l => l !== blagnacLieu(lieux)));
+        const again = (await reconcilePlanQuartier(JSON.parse(JSON.stringify(lieux)))).lieux;
+        expect(JSON.stringify(again.filter(l => l.id !== blagnacLieu(lieux).id))).toBe(snapshot);
     });
 });
 

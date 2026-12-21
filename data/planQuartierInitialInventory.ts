@@ -78,12 +78,19 @@ export const PLAN_QUARTIER_INITIAL_INVENTORY: PlanQuartierInitialEntry[] = [
     // support (totem, ascenseur) n'est qu'un contexte d'implantation : tout
     // autre élément posé dessus (pictogramme cognitif…) reste un inventaire
     // séparé. Les 78×100 / 78×120 en station feront l'objet d'une autre passe.
-    // Bagatelle (confirmé par l'exploitant) : 2 totems physiques, mais 2 plans
-    // au total — 1 plan classique + 1 sur caisson d'ascenseur. Le nombre de
-    // plans ne se déduit JAMAIS du nombre de totems ; le support exact du
-    // plan classique reste à confirmer au terrain (aucun contexte affirmé).
-    { stationName: 'Bagatelle', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Support à confirmer sur le terrain', comment: 'Plan classique — rattachement au support non confirmé' },
-    { stationName: 'Bagatelle', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Ascenseur extérieur', implantationContext: 'ascenseur-exterieur' },
+    // Bagatelle (confirmé par le responsable métier) : 2 totems physiques et
+    // 3 plans, tous en 78×100 plastifié, rue Henri Desbals — 1 par totem
+    // (directions Basso Cambo / Balma-Gramont) + 1 sur caisson d'ascenseur
+    // extérieur. Ordre FIGÉ (clé de semis = rang) : totem, ascenseur, totem.
+    { stationName: 'Bagatelle', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Totem — vers Basso Cambo', implantationContext: 'totem', comment: 'Plastifié · rue Henri Desbals' },
+    { stationName: 'Bagatelle', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Ascenseur extérieur', implantationContext: 'ascenseur-exterieur', comment: 'Plastifié · rue Henri Desbals (caisson d\'ascenseur)' },
+    { stationName: 'Bagatelle', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Totem — vers Balma-Gramont', implantationContext: 'totem', comment: 'Plastifié · rue Henri Desbals' },
+    // Reynerie (confirmé) : 1 plan 78×100 plastifié sur totem ; localisation exacte à préciser au relevé.
+    { stationName: 'Reynerie', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Totem', implantationContext: 'totem', comment: 'Plastifié · localisation exacte à préciser au relevé' },
+    // La Vache (B, confirmé) : 2 plans 78×100 plastifiés, physiquement distincts, en ÉDICULE
+    // (aucun contexte technique affirmé : ce ne sont pas des totems).
+    { stationName: 'La Vache', line: 'B', modelId: 'pdq-78x100', quantity: 1, location: 'Édicule côté gare d\'échange bus', comment: 'Plastifié' },
+    { stationName: 'La Vache', line: 'B', modelId: 'pdq-78x100', quantity: 1, location: 'Édicule côté square, rue Verlaine', comment: 'Plastifié' },
     { stationName: 'Mermoz', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Totem', implantationContext: 'totem' },
     { stationName: 'Mermoz', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Ascenseur extérieur', implantationContext: 'ascenseur-exterieur' },
     { stationName: 'Patte d\'Oie', line: 'A', modelId: 'pdq-78x100', quantity: 2, location: 'Totem', implantationContext: 'totem' },

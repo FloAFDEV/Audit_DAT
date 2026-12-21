@@ -107,9 +107,9 @@ describe('cockpit Plans de quartier — audit PDQ vs recensement T1', () => {
     const auditTotals = async (lieux: Lieu[]) =>
         summarizePlanQuartierAudit(buildPatrimoineIndex(lieux, await db.signageReferences.toArray()), await pdqModelIds());
 
-    it('Plans de quartier = 92 ; T1 = 51 recensés à part, jamais dans le total PDQ', async () => {
+    it('Plans de quartier = 96 ; T1 = 51 recensés à part, jamais dans le total PDQ', async () => {
         const lieux = useAuditStore.getState().lieux;
-        expect(await auditTotals(lieux)).toEqual({ installed: 92, defects: 0 });
+        expect(await auditTotals(lieux)).toEqual({ installed: 96, defects: 0 });
 
         const plans = collectSignaletiquePlansQuartier(lieux);
         expect(summarizeSignaletiqueCensus(plans)).toEqual({ total: 51, defects: 0 });
@@ -123,7 +123,7 @@ describe('cockpit Plans de quartier — audit PDQ vs recensement T1', () => {
         const sig = t1Sig(lieux, 'MEETT');
         sig.planQuartier.meett[0].status = EquipmentStatusType.ABSENT;
 
-        expect(await auditTotals(lieux)).toEqual({ installed: 92, defects: 0 });
+        expect(await auditTotals(lieux)).toEqual({ installed: 96, defects: 0 });
         const plans = collectSignaletiquePlansQuartier(lieux);
         expect(summarizeSignaletiqueCensus(plans)).toEqual({ total: 51, defects: 1 });
 

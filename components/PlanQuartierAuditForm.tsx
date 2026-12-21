@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { pdqSharedOwnerLine } from '../utils/pdqSharedStations';
 import { AuditModule, AdhesiveStatus, PlanQuartierData, PlanQuartierOccurrence, SignageReference, SignageSupport, SignageDimensions } from '../types';
 import { CheckCircle2, XCircle, AlertTriangle, Trash2, PlusCircle, History, RotateCcw, ShieldCheck, Ruler } from 'lucide-react';
 import AuditFormLayout from './AuditFormLayout';
@@ -59,6 +60,7 @@ const PlanQuartierAuditForm: React.FC<PlanQuartierAuditFormProps> = (props) => {
     onLocationChange, onMeasuredDimensionsChange, onNewConstat, onMarkChecked, onCommentChange, onReset, onBack,
   } = props;
   const data = module.data as PlanQuartierData;
+  const sharedOwner = pdqSharedOwnerLine(module.line, data.stationName);
 
   // Catalogue figé (signageReferences, scope PDQ) — jamais administrable
   // depuis cet écran, cf. types.ts en-tête.
@@ -237,19 +239,21 @@ const PlanQuartierAuditForm: React.FC<PlanQuartierAuditFormProps> = (props) => {
       {data.occurrences.length === 0 && (
         <div className="p-6 bg-slate-50 dark:bg-slate-800/50 border-b border-dashed border-gray-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            {data.lastCheckedAt
+            {sharedOwner
+              ? <>Station commune : les plans de quartier sont recensés sur le module de la ligne {sharedOwner} (aucun doublon ici).</>
+              : data.lastCheckedAt
               ? <>Station contrôlée le {formatDate(data.lastCheckedAt)} — aucun plan de quartier trouvé.</>
               : <>
                   <span className="mr-2 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-700 px-2 py-1 rounded-full">Non renseigné</span>
                   Aucun plan de quartier recensé pour cette station : ajoutez un exemplaire ci-dessous, ou confirmez qu'il n'y en a pas.
                 </>}
           </p>
-          <button
+          {!sharedOwner && <button
             onClick={onMarkChecked}
             className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 dark:bg-slate-700/50 dark:text-slate-200 dark:ring-slate-600 dark:hover:bg-slate-700 whitespace-nowrap"
           >
             <ShieldCheck className="w-4 h-4" /> Confirmer : aucun élément trouvé
-          </button>
+          </button>}
         </div>
       )}
 

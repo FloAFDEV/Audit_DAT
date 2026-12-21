@@ -44,6 +44,7 @@ import {
     logPlanQuartierSeedReport,
     removePrCaisseAuto,
     seedPlanQuartierInitialInventory,
+    migrateDuplicateModuleIds,
     withPdqVitrophanieReference,
 } from './utils/lieuxMigrations';
 
@@ -760,6 +761,7 @@ const useAuditStore = create<AppState>((set, get) => {
                 // même façon — sinon un appareil fraîchement provisionné
                 // démarrerait avec un patrimoine incomplet, là où un appareil
                 // migré l'aurait complet.
+                migrateDuplicateModuleIds(initialData); // identifiants uniques dès l'installation (aucune photo à relier)
                 seedPlanQuartierInitialInventory(initialData);
                 migratePrCaisseAutoPlansDeQuartier(initialData);
                 await db.lieux.bulkPut(initialData);

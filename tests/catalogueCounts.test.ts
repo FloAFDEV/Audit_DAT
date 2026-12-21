@@ -95,7 +95,7 @@ describe('R1 / A2 — un seul parcours du catalogue pour la Nomenclature et le p
         // Références actives clés, inchangées.
         expect(inventory.get('eca-1')).toBe(249); // hors extension B (CLB, future)
         expect(inventory.get('eca-11')).toBe(297);
-        expect(inventory.get('pdq-78x100')).toBe(51); // Bagatelle : 2 plans (et non 3)
+        expect(inventory.get('pdq-78x100')).toBe(55); // Bagatelle 3 plans, Reynerie 1, La Vache 2
     }, 60000);
 
     it('le parcours avec désactivées ne diffère du parcours actif que par les références désactivées', async () => {

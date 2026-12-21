@@ -18,6 +18,8 @@ import { buildFullExportPayload, validateLieuxData } from './signageSerializer';
  * @param text The string to convert.
  * @returns The slugified string.
  */
+import { pdqSharedOwnerLine, pdqSharedStatusText } from './pdqSharedStations';
+
 export const slugify = (text: string): string => {
     if (!text) return '';
     return text
@@ -641,7 +643,7 @@ export const buildLieuxCsvContent = (lieux: Lieu[], references: SignageReference
                             rows.push({
                                 ...baseRow,
                                 'Élément': module.name,
-                                'Statut': data.lastCheckedAt ? 'Contrôlée — aucun plan de quartier' : 'Non renseigné',
+                                'Statut': pdqSharedOwnerLine(module.line, data.stationName) ? pdqSharedStatusText(pdqSharedOwnerLine(module.line, data.stationName)!) : data.lastCheckedAt ? 'Contrôlée — aucun plan de quartier' : 'Non renseigné',
                             });
                         }
                         for (const occ of data.occurrences || []) {
