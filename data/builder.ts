@@ -7,6 +7,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { ADHESIVES, getEcaAdhesiveOccurrences, getPrAdhesives, getEquipmentAdhesives, getDatAdhesivesForLine } from './adhesives';
 import { LINE_A_STATIONS, LINE_B_STATIONS, LINE_C_STATIONS, TRAM_STATIONS, TELEO_STATIONS, AEROPORT_EXPRESS_STATIONS } from './stations';
 import { PR_DATA } from './pr_data';
+import { LINE_B_EXTENSION } from './lineBExtension';
 import { AUDIT_CATEGORIES } from './config';
 import { ECA_DEFINITIONS, isPmrEcaType, ECA_DEFINITIONS_JJA_A_TO_B, ECA_DEFINITIONS_JJA_B_TO_A, ECA_DEFINITIONS_JJA_A_HISTORIQUE, ECA_DEFINITIONS_JJA_A_PRINCIPAL } from './eca_data';
 import { PMR_PICTOGRAM_CONFIG } from './pmr_pictogram_config';
@@ -376,8 +377,11 @@ const createCognitivePictogramModule = (station: Partial<Station>, line: MetroLi
  *  le nombre d'exemplaires par station n'est pas connu à l'avance, c'est
  *  le recensement terrain qui le construit (cf. types.ts en-tête). */
 const createPlanQuartierModule = (station: Partial<Station>, line: MetroLine | 'TRAM' | 'TELEO' | 'AEROPORT'): AuditModule => {
+    // Blagnac (hub T1 / LAE / C) : identifiant propre au module de la ligne C
+    // (les trois partageaient le même — cf. migrateBlagnacLineCPlanQuartierIds).
+    const idSuffix = station.id === 'sta-hub-bla' && line === 'C' ? '-c' : '';
     const data: PlanQuartierData = {
-        id: `pdq-data-${station.id}`,
+        id: `pdq-data-${station.id}${idSuffix}`,
         stationName: station.name!,
         stationCode: station.code ?? '',
         occurrences: [],
@@ -385,7 +389,7 @@ const createPlanQuartierModule = (station: Partial<Station>, line: MetroLine | '
     };
 
     return {
-        id: `module-pdq-${station.id}`,
+        id: `module-pdq-${station.id}${idSuffix}`,
         type: AuditModuleType.PLAN_QUARTIER,
         name: 'Plans de quartier',
         data,
@@ -404,11 +408,24 @@ const STABLE_LIEU_IDS: Record<string, string> = {
     'Parc du Canal': 'lieu-parc-du-canal',
 };
 
+/** Extension de la ligne B (CLB) : stations FUTURES (hors exploitation) dont le
+ *  contenu reste PRÉPARÉ (DAT, ECA, PMR) comme celui des autres stations B,
+ *  pour que les audits puissent être renseignés avant l'ouverture. Seul le
+ *  drapeau « futur » diffère : il les sort des statistiques d'exploitation. */
+const isLineBExtensionStation = (s: Partial<Station>): boolean => LINE_B_EXTENSION.stationIds.includes(s.id ?? '');
+const withPreparedContent = (s: Partial<Station>): Partial<Station> => isLineBExtensionStation(s) ? { ...s, isFuture: false } : s;
+const keepFutureFlag = (m: AuditModule, s: Partial<Station>): AuditModule => {
+    if (!isLineBExtensionStation(s)) return m;
+    m.isFuture = true;
+    if (m.type === AuditModuleType.DAT) for (const st of (m.data as ModeData).stations) st.isFuture = true;
+    return m;
+};
+
 export const generateInitialLieuxDataAsync = async (): Promise<Lieu[]> => {
     return new Promise(resolve => {
         const modules: AuditModule[] = [
             ...LINE_A_STATIONS.map(s => createDatModule(s, TransportMode.METRO, 'A')),
-            ...LINE_B_STATIONS.map(s => createDatModule(s, TransportMode.METRO, 'B')),
+            ...LINE_B_STATIONS.map(s => keepFutureFlag(createDatModule(withPreparedContent(s), TransportMode.METRO, 'B'), s)),
             ...LINE_C_STATIONS.map(s => createDatModule(s, TransportMode.METRO, 'C')),
             ...TRAM_STATIONS.map(s => createDatModule(s, TransportMode.TRAM, 'TRAM')),
             ...TRAM_STATIONS.map(s => createSignaletiqueModule(s, 'TRAM')),
@@ -434,9 +451,9 @@ export const generateInitialLieuxDataAsync = async (): Promise<Lieu[]> => {
                 'ECA (Valideurs)', s.name!, s.code!, 'A', !!s.isFuture, ECA_DEFINITIONS[s.code!] ?? ECA_DEFINITIONS['DEFAULT']
             )),
             ...LINE_B_STATIONS.filter(s => s.code !== 'JJB').map(s => {
-                return createEcaModule(
-                    'ECA (Valideurs)', s.name!, s.code!, 'B', !!s.isFuture, ECA_DEFINITIONS[s.code!] ?? ECA_DEFINITIONS['DEFAULT']
-                );
+                return keepFutureFlag(createEcaModule(
+                    'ECA (Valideurs)', s.name!, s.code!, 'B', !!withPreparedContent(s).isFuture, ECA_DEFINITIONS[s.code!] ?? ECA_DEFINITIONS['DEFAULT']
+                ), s);
             }),
             ...LINE_C_STATIONS.map(s => createEcaModule(
                  'ECA (Valideurs)', s.name!, s.code!, 'C', !!s.isFuture, ECA_DEFINITIONS[s.code!] ?? ECA_DEFINITIONS['DEFAULT']
@@ -450,7 +467,7 @@ export const generateInitialLieuxDataAsync = async (): Promise<Lieu[]> => {
         const allStationsForPmr = [...LINE_A_STATIONS, ...LINE_B_STATIONS, ...LINE_C_STATIONS];
     
         for (const station of allStationsForPmr) {
-            if (station.isFuture || station.code === 'JJA' || station.code === 'JJB') {
+            if ((station.isFuture && !isLineBExtensionStation(station)) || station.code === 'JJA' || station.code === 'JJB') {
                 continue; // Skip future, no code, or Jean Jaurès (handled as a special case)
             }
         

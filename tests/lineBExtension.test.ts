@@ -27,22 +27,24 @@ describe('Extension B — identification', () => {
         expect(isLineBExtension('B', 'Ramonville')).toBe(false);
     });
 
-    it('registre inchangé : les deux stations restent « en service » (isFuture false)', () => {
+    it('registre : les deux stations de l\'extension sont futures (isFuture true)', () => {
         const ext = ALL_STATION_DEFS.filter(s => ['sta-b-21', 'sta-b-22'].includes(s.id));
-        expect(ext.map(s => s.isFuture)).toEqual([false, false]);
+        expect(ext.map(s => s.isFuture)).toEqual([true, true]);
     });
 
-    it('les totaux existants incluent toujours l\'extension B ; elle n\'est qu\'identifiée', () => {
+    it('les totaux d\'exploitation excluent l\'extension B ; ses données restent présentes', () => {
         const index = buildPatrimoineIndex(lieux, buildSignageReferencesSeed());
-        const ext = countLineBExtension(index.implantations);
-        expect(ext).toBeGreaterThan(0);
+        expect(countLineBExtension(index.implantations)).toBe(0);
         expect(index.totals.implantationCount).toBe(index.implantations.length);
         expect([...index.byReference.values()].reduce((s, u) => s + u.installedCount, 0)).toBe(index.implantations.length);
-        // PMR : les 2 adhésifs de l'extension restent dans l'inventaire (« matière non renseignée »).
-        const pmrExt = pmrFloorPoseItems(lieux).filter(i => isLineBExtension(i.line, i.lieuName));
-        expect(pmrExt).toHaveLength(2);
+        // PMR : aucun adhésif de l'extension dans l'inventaire d'exploitation.
+        expect(pmrFloorPoseItems(lieux).filter(i => isLineBExtension(i.line, i.lieuName))).toHaveLength(0);
         const unknown = computeAdhesiveInventory(lieux, buildSignageReferencesSeed()).find(r => r.id === 'pmr-sol-matiere-non-renseignee');
-        expect(unknown?.quantity).toBe(2);
+        expect(unknown?.quantity ?? 0).toBe(0);
+        // Mais leurs modules existent bel et bien.
+        const ext = lieux.flatMap(l => l.modules).filter(m => m.line === 'B' && isLineBExtension('B', lieux.find(l => l.modules.includes(m))!.name));
+        expect(ext.length).toBeGreaterThan(0);
+        expect(ext.every(m => m.isFuture)).toBe(true);
     });
 });
 

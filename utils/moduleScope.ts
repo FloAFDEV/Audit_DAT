@@ -9,7 +9,7 @@
 //
 // 2. Saisie / préparation (isModuleEditable) : peut-on ouvrir et renseigner
 //    le module à l'avance ? Oui s'il est en service ; pour une station
-//    future, uniquement sur les lignes C et AEROPORT (« Audit prévisionnel »).
+//    future, uniquement sur les lignes B (extension), C et AEROPORT (« Audit prévisionnel »).
 //    Une donnée saisie sur un module futur est une donnée de PRÉPARATION :
 //    conservée et modifiable, mais jamais comptée dans l'exploitation.
 //
@@ -19,7 +19,8 @@
 import { AuditModule } from '../types';
 
 /** Lignes dont les stations futures peuvent être préparées avant ouverture. */
-const PREPARABLE_FUTURE_LINES: ReadonlySet<string> = new Set(['C', 'AEROPORT']);
+// B : seules les stations de l'extension (CLB) y sont futures.
+const PREPARABLE_FUTURE_LINES: ReadonlySet<string> = new Set(['B', 'C', 'AEROPORT']);
 
 /** Exploitation actuelle : tout module en service, aucun module futur. */
 export const isModuleInCurrentScope = (module: Pick<AuditModule, 'isFuture'>): boolean =>

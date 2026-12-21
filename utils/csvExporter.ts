@@ -635,6 +635,15 @@ export const buildLieuxCsvContent = (lieux: Lieu[], references: SignageReference
                     }
                     case AuditModuleType.PLAN_QUARTIER: {
                         const data = module.data as PlanQuartierData;
+                        // Station sans exemplaire : une ligne de statut (jamais un équipement) —
+                        // « non renseigné » (à relever) ≠ « contrôlée, aucun plan » (absence confirmée).
+                        if ((data.occurrences ?? []).length === 0) {
+                            rows.push({
+                                ...baseRow,
+                                'Élément': module.name,
+                                'Statut': data.lastCheckedAt ? 'Contrôlée — aucun plan de quartier' : 'Non renseigné',
+                            });
+                        }
                         for (const occ of data.occurrences || []) {
                             // Cataloguée (modelId) → description figée du modèle ;
                             // découverte non cataloguée (adHocLabel) → décrite telle

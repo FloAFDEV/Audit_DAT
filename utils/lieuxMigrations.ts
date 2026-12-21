@@ -23,6 +23,7 @@ import { ARENES_COGNITIVE_ACCESS_NAMES, ARENES_LEGACY_COGNITIVE_ACCESS_NAME, COG
 import { isPmrEcaType, ECA_DEFINITIONS } from '../data/eca_data';
 import { confirmedSourceTemplate, EcaAlignmentEntry, EcaCarryOverResult } from './ecaFieldCorrection';
 import { logEvent } from './eventLog';
+import { LINE_B_EXTENSION_LIEUX } from '../data/lineBExtension';
 
 // Helper to reset adhesive statuses for a given set of adhesives
 export const createInitialAdhesiveStatus = (adhesives: any[]): { [key: string]: AdhesiveStatus } => {
@@ -164,6 +165,112 @@ export const migrateTramSingleDirectionDats = (lieux: Lieu[]): boolean => {
     return changed;
 };
 
+/** Conflit entre l'inventaire connu et les données déjà présentes : jamais
+ *  résolu automatiquement, journalisé (cf. logPlanQuartierSeedReport). */
+export interface PlanQuartierSeedConflict {
+    id: string;          // clé stable (déduplication du journal)
+    stationName: string;
+    line: string;
+    summary: string;
+}
+export interface PlanQuartierSeedReport { conflicts: PlanQuartierSeedConflict[]; }
+
+/** Un exemplaire est « vierge » tant qu'aucun constat, commentaire, mesure,
+ *  photo ou historique n'existe — même règle que le retrait manuel du store. */
+const isBlankPdqOccurrence = (o: PlanQuartierOccurrence): boolean =>
+    o.status === AdhesiveStatus.NotChecked && !o.comment && !o.measuredDimensions
+    && (!o.photos || o.photos.length === 0) && (o.previousConstats ?? []).length === 0;
+
+const pdqModulesOf = (lieux: Lieu[], line: string, stationName: string) =>
+    lieux.flatMap(l => l.modules).filter(m =>
+        m.type === AuditModuleType.PLAN_QUARTIER && m.line === line && (m.data as PlanQuartierData).stationName === stationName);
+
+const addMarker = (data: PlanQuartierData, marker: string): boolean => {
+    data.seedMarkers = data.seedMarkers ?? [];
+    if (data.seedMarkers.includes(marker)) return false;
+    data.seedMarkers.push(marker);
+    return true;
+};
+
+/**
+ * Correction d'inventaire — Bagatelle (confirmé par l'exploitant) : 2 plans
+ * au total (1 classique + 1 sur caisson d'ascenseur), et non 3. Les bases
+ * semées avec l'ancien inventaire portent 2 plans « Totem » + 1 « Ascenseur
+ * extérieur ». Ne retire un plan « Totem » que s'il est VIERGE ; sinon rien
+ * n'est touché et le conflit est signalé. Le plan restant perd le contexte
+ * « totem » (support non confirmé : jamais affirmé). Appliquée une seule fois
+ * par base (marqueur `fix:`), avant le semis. Mute `lieux`.
+ */
+export const PDQ_FIX_BAGATELLE = 'fix:bagatelle-2-plans';
+const applyBagatelleInventoryFix = (lieux: Lieu[], report?: PlanQuartierSeedReport): boolean => {
+    let changed = false;
+    for (const module of pdqModulesOf(lieux, 'A', 'Bagatelle')) {
+        const data = module.data as PlanQuartierData;
+        if (data.seedMarkers?.includes(PDQ_FIX_BAGATELLE)) continue;
+        const totems = data.occurrences.filter(o => o.modelId === 'pdq-78x100' && o.implantationContext === 'totem');
+        if (totems.length === 2) {
+            const blank = totems.filter(isBlankPdqOccurrence);
+            if (blank.length > 0) {
+                const removed = blank[blank.length - 1];
+                data.occurrences = data.occurrences.filter(o => o.id !== removed.id);
+                const kept = totems.find(o => o !== removed)!;
+                if (isBlankPdqOccurrence(kept)) {
+                    delete kept.implantationContext;
+                    kept.location = 'Support à confirmer sur le terrain';
+                    kept.comment = 'Plan classique — rattachement au support non confirmé';
+                    delete kept.seedKey;
+                }
+                changed = true;
+            } else {
+                report?.conflicts.push({
+                    id: 'bagatelle-3-plans', stationName: 'Bagatelle', line: 'A',
+                    summary: 'Bagatelle : 3 plans de quartier en base (2 sur totem, 1 sur ascenseur) alors que l\'exploitant confirme 2 plans (1 classique + 1 sur caisson d\'ascenseur). Les plans sur totem ont déjà un constat : conservés, à vérifier sur le terrain.',
+                });
+            }
+        }
+        // Marqueur posé même sans changement : la correction ne se rejoue jamais
+        // (un plan ajouté ensuite au terrain ne doit pas être retiré).
+        addMarker(data, PDQ_FIX_BAGATELLE);
+        changed = true;
+    }
+    return changed;
+};
+
+/** Lignes dont le semis est piloté par le registre (seedKey / seedMarkers). */
+const PDQ_SEEDED_LINES: ReadonlySet<string> = new Set(['A', 'B', 'C']);
+
+/** Semis historique, sans registre : lignes hors A/B/C (Tram, Téléo, LAE). Comportement
+ *  strictement inchangé — le terrain fait foi dès qu'un constat existe, rien n'est supprimé. */
+const seedGroupWithoutRegistry = (
+    lieux: Lieu[],
+    group: { line: string; stationName: string; modelId: string; specs: Pick<PlanQuartierOccurrence, 'comment' | 'location' | 'measuredDimensions' | 'implantationContext'>[] },
+    now: string,
+): boolean => {
+    let changed = false;
+    const module = pdqModulesOf(lieux, group.line, group.stationName)[0];
+    if (!module) return false;
+    const pdqData = module.data as PlanQuartierData;
+    const existing = pdqData.occurrences.filter(o => o.modelId === group.modelId);
+    const create = (spec: typeof group.specs[number]) => pdqData.occurrences.push({
+        id: uuidv4(), modelId: group.modelId, status: PLAN_QUARTIER_INITIAL_STATUS,
+        comment: spec.comment, location: spec.location, measuredDimensions: spec.measuredDimensions,
+        ...(spec.implantationContext ? { implantationContext: spec.implantationContext } : {}),
+        constatedAt: now, discoveredAt: now,
+    });
+    if (existing.length === 0) { group.specs.forEach(create); return group.specs.length > 0; }
+    const constatedByField = existing.some(o => o.status !== PLAN_QUARTIER_INITIAL_STATUS || (o.previousConstats?.length ?? 0) > 0);
+    if (constatedByField || existing.length > group.specs.length) return false;
+    group.specs.forEach((spec, i) => {
+        const occ = existing[i];
+        if (!occ) { create(spec); changed = true; return; }
+        if (occ.location !== spec.location) { occ.location = spec.location; changed = true; }
+        if (spec.implantationContext && occ.implantationContext !== spec.implantationContext) { occ.implantationContext = spec.implantationContext; changed = true; }
+        if (occ.measuredDimensions !== spec.measuredDimensions) { occ.measuredDimensions = spec.measuredDimensions; changed = true; }
+        if (!occ.comment && spec.comment) { occ.comment = spec.comment; changed = true; }
+    });
+    return changed;
+};
+
 /**
  * Réconcilie le premier recensement connu des Plans de quartier
  * (data/planQuartierInitialInventory.ts) avec les modules PLAN_QUARTIER.
@@ -172,123 +279,152 @@ export const migrateTramSingleDirectionDats = (lieux: Lieu[]): boolean => {
  * contrôlé, jamais un OK inventé.
  *
  * Appelée à CHAQUE démarrage, sur les deux chemins d'init (base neuve et
- * base existante), et sûre à répéter :
+ * base existante) et après un import ; sûre à répéter.
  *
- *  - modèle absent de la station → les exemplaires connus sont créés ;
- *  - exemplaires déjà présents mais JAMAIS CONSTATÉS sur le terrain →
- *    l'inventaire connu reste la vérité de référence : leur implantation
- *    est alignée dessus (emplacement précisé ou corrigé, mesure), et les
- *    exemplaires manquants sont ajoutés si l'inventaire s'est enrichi.
- *    C'est ce qui permet à un appareil déjà provisionné de bénéficier
- *    d'une précision d'inventaire (les trois PEM 3D géo-orientés
- *    d'Arènes, les sorties d'édicule d'Université Paul Sabatier) sans
- *    repasser par une base neuve ;
- *  - dès qu'un constat terrain existe (statut saisi ou historique de
- *    constats), le seed ne touche plus à ce groupe : le terrain fait foi.
- *    Un commentaire déjà saisi n'est jamais écrasé, et aucun exemplaire
- *    n'est jamais supprimé — l'inventaire complète et précise, il ne
- *    retire pas ce que le terrain a vu.
+ * Chaque emplacement de l'inventaire a une clé stable (ligne|station|modèle#rang)
+ * portée par l'exemplaire semé (`seedKey`) et consignée dans le registre du
+ * module (`seedMarkers`) :
+ *
+ *  - emplacement jamais semé → l'exemplaire est créé (ou, si la base antérieure
+ *    en porte déjà un équivalent non rattaché, celui-ci est ADOPTÉ — jamais de
+ *    doublon) ;
+ *  - emplacement déjà semé dont l'exemplaire a disparu → SUPPRESSION VOLONTAIRE :
+ *    jamais recréé ;
+ *  - station CONTRÔLÉE sans plan (`lastCheckedAt`, aucun exemplaire) : rien n'est
+ *    créé, le conflit avec l'inventaire est signalé au journal ;
+ *  - exemplaire issu de l'inventaire et jamais constaté : son implantation reste
+ *    alignée sur l'inventaire uniquement tant qu'elle est vide (ou, une seule
+ *    fois, à la reprise d'une base antérieure au registre) — une saisie
+ *    manuelle n'est jamais écrasée ;
+ *  - dès qu'un constat existe, l'exemplaire n'est plus touché, et aucun
+ *    exemplaire n'est jamais supprimé.
  *
  * Mute `lieux` en place ; retourne true si quelque chose a été écrit.
  */
-export const seedPlanQuartierInitialInventory = (lieux: Lieu[]): boolean => {
+export const seedPlanQuartierInitialInventory = (lieux: Lieu[], report?: PlanQuartierSeedReport): boolean => {
     const now = new Date().toISOString();
     let changed = false;
+    if (applyBagatelleInventoryFix(lieux, report)) changed = true;
 
-    // Une même station peut porter plusieurs entrées pour un même modèle,
-    // décrivant des implantations distinctes (Ramonville : entrée bus /
-    // entrée square ; Arènes : les trois PEM 3D). Le rapprochement se fait
-    // donc par (ligne, station, modèle), pas entrée par entrée.
-    type OccurrenceSpec = Pick<PlanQuartierOccurrence, 'comment' | 'location' | 'measuredDimensions' | 'implantationContext'>;
+    type OccurrenceSpec = Pick<PlanQuartierOccurrence, 'comment' | 'location' | 'measuredDimensions' | 'implantationContext'> & { key: string };
     const groups = new Map<string, { line: string; stationName: string; modelId: string; specs: OccurrenceSpec[] }>();
     for (const entry of PLAN_QUARTIER_INITIAL_INVENTORY) {
-        const key = `${entry.line}|${entry.stationName}|${entry.modelId}`;
-        const group = groups.get(key)
-            ?? { line: entry.line, stationName: entry.stationName, modelId: entry.modelId, specs: [] };
+        const gk = `${entry.line}|${entry.stationName}|${entry.modelId}`;
+        const group = groups.get(gk) ?? { line: entry.line, stationName: entry.stationName, modelId: entry.modelId, specs: [] };
         for (let i = 0; i < entry.quantity; i++) {
-            group.specs.push({ comment: entry.comment, location: entry.location, measuredDimensions: entry.measuredDimensions, implantationContext: entry.implantationContext });
+            group.specs.push({ key: `${gk}#${group.specs.length}`, comment: entry.comment, location: entry.location, measuredDimensions: entry.measuredDimensions, implantationContext: entry.implantationContext });
         }
-        groups.set(key, group);
+        groups.set(gk, group);
+    }
+
+    const legacyRun = new Set<PlanQuartierData>();
+    for (const m of lieux.flatMap(l => l.modules)) {
+        if (m.type !== AuditModuleType.PLAN_QUARTIER || !PDQ_SEEDED_LINES.has(m.line as string)) continue;
+        const d = m.data as PlanQuartierData;
+        if (d.seedMarkers === undefined) legacyRun.add(d);
     }
 
     for (const group of groups.values()) {
-        const module = lieux.flatMap(l => l.modules).find(m =>
-            m.type === AuditModuleType.PLAN_QUARTIER && m.line === group.line &&
-            (m.data as PlanQuartierData).stationName === group.stationName
-        );
+        if (!PDQ_SEEDED_LINES.has(group.line)) {
+            // Tram / Téléo / LAE (hors périmètre de ce chantier) : comportement
+            // historique inchangé, aucun marqueur ajouté à leurs modules.
+            if (seedGroupWithoutRegistry(lieux, group, now)) changed = true;
+            continue;
+        }
+        const module = pdqModulesOf(lieux, group.line, group.stationName)[0];
         if (!module) continue; // station inconnue du registre — ignorée, jamais inventée
-        const pdqData = module.data as PlanQuartierData;
-        const existing = pdqData.occurrences.filter(o => o.modelId === group.modelId);
+        const data = module.data as PlanQuartierData;
+        const legacy = legacyRun.has(data);
+        const controlledEmpty = !!data.lastCheckedAt && data.occurrences.length === 0;
 
-        if (existing.length === 0) {
-            for (const spec of group.specs) {
-                pdqData.occurrences.push({
-                    id: uuidv4(),
-                    modelId: group.modelId,
-                    status: PLAN_QUARTIER_INITIAL_STATUS,
-                    comment: spec.comment,
-                    location: spec.location,
-                    measuredDimensions: spec.measuredDimensions,
-                    ...(spec.implantationContext ? { implantationContext: spec.implantationContext } : {}),
-                    constatedAt: now,
-                    discoveredAt: now,
-                });
-            }
+        // Le terrain fait foi : dès qu'un exemplaire de ce modèle, non issu du
+        // semis, porte un constat — ou qu'il y en a plus que l'inventaire n'en
+        // connaît — le groupe n'est plus touché (ni aligné, ni complété) ; ses
+        // emplacements sont consignés comme traités pour ne jamais être recréés.
+        const unowned = data.occurrences.filter(o => o.modelId === group.modelId && !o.seedKey && o.implantationContext !== 'pr-caisse-auto');
+        const pendingSpecs = group.specs.filter(sp => !data.seedMarkers?.includes(`slot:${sp.key}`) && !data.occurrences.some(o => o.seedKey === sp.key));
+        if (pendingSpecs.length > 0 && unowned.length > 0 && (unowned.some(o => !isBlankPdqOccurrence(o)) || unowned.length > pendingSpecs.length)) {
+            for (const sp of pendingSpecs) addMarker(data, `slot:${sp.key}`);
             changed = true;
             continue;
         }
 
-        // Le terrain a-t-il constaté quelque chose sur ce groupe ? Si oui, il
-        // fait foi et l'inventaire n'y touche plus. Sinon, l'inventaire connu
-        // reste la référence : il peut préciser une implantation, la corriger,
-        // et compléter un exemplaire découvert depuis.
-        const constatedByField = existing.some(o =>
-            o.status !== PLAN_QUARTIER_INITIAL_STATUS || (o.previousConstats?.length ?? 0) > 0
-        );
-        // Plus d'exemplaires en base que d'exemplaires connus : c'est le
-        // terrain (ou un ajout manuel) qui a raison, on ne réaligne rien et on
-        // ne supprime jamais.
-        if (constatedByField || existing.length > group.specs.length) continue;
+        for (const spec of group.specs) {
+            const slot = `slot:${spec.key}`;
+            const owned = data.occurrences.find(o => o.seedKey === spec.key);
+            if (owned) {
+                // Alignement : seulement un exemplaire vierge, jamais une saisie.
+                if (isBlankPdqOccurrence(owned)) {
+                    const first = legacy || !owned.location;
+                    if (first && spec.location && owned.location !== spec.location) { owned.location = spec.location; changed = true; }
+                    if (spec.implantationContext && owned.implantationContext !== spec.implantationContext && (legacy || !owned.implantationContext)) { owned.implantationContext = spec.implantationContext; changed = true; }
+                    if (owned.measuredDimensions !== spec.measuredDimensions && legacy) { owned.measuredDimensions = spec.measuredDimensions; changed = true; }
+                }
+                if (!owned.comment && spec.comment) { owned.comment = spec.comment; changed = true; }
+                if (addMarker(data, slot)) changed = true;
+                continue;
+            }
+            if (data.seedMarkers?.includes(slot)) continue; // supprimé volontairement
 
-        group.specs.forEach((spec, i) => {
-            const occ = existing[i];
-            if (!occ) {
-                // L'inventaire s'est enrichi depuis le dernier démarrage.
-                pdqData.occurrences.push({
-                    id: uuidv4(),
-                    modelId: group.modelId,
-                    status: PLAN_QUARTIER_INITIAL_STATUS,
-                    comment: spec.comment,
-                    location: spec.location,
-                    measuredDimensions: spec.measuredDimensions,
-                    ...(spec.implantationContext ? { implantationContext: spec.implantationContext } : {}),
-                    constatedAt: now,
-                    discoveredAt: now,
+            // Exemplaire équivalent déjà présent, non rattaché (base antérieure) : adopté.
+            const candidates = data.occurrences.filter(o => o.modelId === group.modelId && !o.seedKey && o.implantationContext !== 'pr-caisse-auto');
+            const candidate = candidates.find(o => (o.implantationContext ?? '') === (spec.implantationContext ?? '') && (o.location ?? '') === (spec.location ?? ''))
+                ?? candidates.find(o => (o.implantationContext ?? '') === (spec.implantationContext ?? ''))
+                ?? (legacy ? candidates[0] : undefined);
+            if (candidate) {
+                candidate.seedKey = spec.key;
+                if (isBlankPdqOccurrence(candidate) && (legacy || !candidate.location)) {
+                    if (spec.location && candidate.location !== spec.location) candidate.location = spec.location;
+                    if (spec.implantationContext && candidate.implantationContext !== spec.implantationContext) candidate.implantationContext = spec.implantationContext;
+                    if (legacy) candidate.measuredDimensions = spec.measuredDimensions;
+                }
+                if (!candidate.comment && spec.comment) candidate.comment = spec.comment;
+                addMarker(data, slot);
+                changed = true;
+                continue;
+            }
+
+            if (controlledEmpty) {
+                report?.conflicts.push({
+                    id: `controlee-${spec.key}`, stationName: group.stationName, line: group.line,
+                    summary: `${group.stationName} (ligne ${group.line}) : station contrôlée sans plan de quartier, alors que l'inventaire connu en référence un — non ajouté, à vérifier sur le terrain.`,
                 });
-                changed = true;
-                return;
+                continue;
             }
-            // Implantation : l'inventaire est la référence tant qu'aucun
-            // constat n'existe — un emplacement précisé (« Édicule (totem) »
-            // → « Édicule — sortie côté Fac ») doit atteindre les appareils
-            // déjà provisionnés, pas seulement les installations neuves.
-            if (occ.location !== spec.location) { occ.location = spec.location; changed = true; }
-            // Support (totem, ascenseur extérieur) : même règle que
-            // l'emplacement, jamais effacé quand l'inventaire n'en donne pas.
-            if (spec.implantationContext && occ.implantationContext !== spec.implantationContext) {
-                occ.implantationContext = spec.implantationContext;
-                changed = true;
-            }
-            if (occ.measuredDimensions !== spec.measuredDimensions) {
-                occ.measuredDimensions = spec.measuredDimensions;
-                changed = true;
-            }
-            // Le commentaire, lui, peut avoir été saisi au terrain sans
-            // changement de statut : on ne le remplace jamais, on le complète.
-            if (!occ.comment && spec.comment) { occ.comment = spec.comment; changed = true; }
-        });
+            data.occurrences.push({
+                id: uuidv4(),
+                modelId: group.modelId,
+                status: PLAN_QUARTIER_INITIAL_STATUS,
+                comment: spec.comment,
+                location: spec.location,
+                measuredDimensions: spec.measuredDimensions,
+                ...(spec.implantationContext ? { implantationContext: spec.implantationContext } : {}),
+                constatedAt: now,
+                discoveredAt: now,
+                seedKey: spec.key,
+            });
+            addMarker(data, slot);
+            changed = true;
+        }
     }
+
+    // Tout module traité par le semis versionné porte désormais un registre
+    // (même vide) : une saisie manuelle ultérieure n'est jamais prise pour
+    // un exemplaire de base antérieure.
+    for (const d of legacyRun) { if (d.seedMarkers === undefined) { d.seedMarkers = []; changed = true; } }
     return changed;
+};
+
+/** Journalise (une seule fois par conflit) les conflits relevés par le semis. */
+export const logPlanQuartierSeedReport = async (report: PlanQuartierSeedReport): Promise<void> => {
+    if (report.conflicts.length === 0) return;
+    const known = new Set((await db.events.toArray()).map(e => e.entityId));
+    for (const c of report.conflicts) {
+        const entityId = `pdq-seed-${c.id}`;
+        if (known.has(entityId)) continue;
+        known.add(entityId);
+        await logEvent({ type: 'DATA_MIGRATION', entityType: 'planQuartier', entityId, entityLabel: c.stationName, summary: c.summary });
+    }
 };
 
 /** Plans de quartier des vitrines d'agence commerciale : vitrophanie
@@ -760,9 +896,19 @@ export const removePrCaisseAuto = (lieu: Lieu, moduleId: string, zoneId: string,
  * relève de utils/signageSerializer.ts, jamais de cette fonction.
  *
  * Retourne le tableau de lieux (nouvelle référence si des modules ont été
- * ajoutés) et un indicateur de changement.
+ * ajoutés), un indicateur de changement, les modules renommés et le rapport
+ * de conflits (effets de bord sur photos / journal : à la charge de l'appelant,
+ * une fois les données écrites).
  */
-export const reconcilePlanQuartier = async (lieux: Lieu[]): Promise<{ lieux: Lieu[]; changed: boolean }> => {
+export interface PlanQuartierReconciliation {
+    lieux: Lieu[];
+    changed: boolean;
+    /** Modules renommés (Blagnac ligne C) : à répercuter sur les photos APRÈS l'écriture. */
+    moduleRenames: { lieuId: string; from: string; to: string; itemIds: string[] }[];
+    /** Conflits avec l'inventaire connu : à journaliser APRÈS l'écriture. */
+    seedReport: PlanQuartierSeedReport;
+}
+export const reconcilePlanQuartier = async (lieux: Lieu[]): Promise<PlanQuartierReconciliation> => {
     let changed = false;
     let result = lieux;
 
@@ -780,9 +926,75 @@ export const reconcilePlanQuartier = async (lieux: Lieu[]): Promise<{ lieux: Lie
         });
     }
 
+    // Collision d'identifiants du module Blagnac (ligne C) — avant tout le reste.
+    const moduleRenames = migrateBlagnacLineCPlanQuartierIds(result);
+    if (moduleRenames.length > 0) changed = true;
     if (migrateAgencePlanQuartierVitrophanie(result)) changed = true;
-    if (seedPlanQuartierInitialInventory(result)) changed = true;
+    const seedReport: PlanQuartierSeedReport = { conflicts: [] };
+    if (seedPlanQuartierInitialInventory(result, seedReport)) changed = true;
     if (migratePrCaisseAutoPlansDeQuartier(result)) changed = true;
 
-    return { lieux: result, changed };
+    return { lieux: result, changed, moduleRenames, seedReport };
+};
+
+/** Identifiants historiques du module Plans de quartier de Blagnac : le même
+ *  couple (module.id, data.id) était partagé par les modules de la ligne C, du
+ *  T1 et de la LAE — l'application retrouvant un module par son identifiant, les
+ *  trois s'ouvraient sur le premier. Seul le module de la ligne C reçoit un
+ *  identifiant propre ; T1 et LAE (hors périmètre) gardent l'identifiant
+ *  historique. Les exemplaires, leur historique et leurs photos suivent. */
+export const BLAGNAC_PDQ_LEGACY_MODULE_ID = 'module-pdq-sta-hub-bla';
+export const BLAGNAC_PDQ_LEGACY_DATA_ID = 'pdq-data-sta-hub-bla';
+export const BLAGNAC_PDQ_LINE_C_MODULE_ID = 'module-pdq-sta-hub-bla-c';
+export const BLAGNAC_PDQ_LINE_C_DATA_ID = 'pdq-data-sta-hub-bla-c';
+export const migrateBlagnacLineCPlanQuartierIds = (lieux: Lieu[]): { lieuId: string; from: string; to: string; itemIds: string[] }[] => {
+    const renames: { lieuId: string; from: string; to: string; itemIds: string[] }[] = [];
+    for (const lieu of lieux) {
+        for (const module of lieu.modules) {
+            if (module.type !== AuditModuleType.PLAN_QUARTIER || module.line !== 'C') continue;
+            if (module.id !== BLAGNAC_PDQ_LEGACY_MODULE_ID) continue;
+            const data = module.data as PlanQuartierData;
+            module.id = BLAGNAC_PDQ_LINE_C_MODULE_ID;
+            if (data.id === BLAGNAC_PDQ_LEGACY_DATA_ID) data.id = BLAGNAC_PDQ_LINE_C_DATA_ID;
+            renames.push({ lieuId: lieu.id, from: BLAGNAC_PDQ_LEGACY_MODULE_ID, to: BLAGNAC_PDQ_LINE_C_MODULE_ID, itemIds: data.occurrences.map(o => o.id) });
+        }
+    }
+    return renames;
+};
+
+/** Photos rattachées par (moduleId, itemId) : suivent le module renommé. */
+export const relinkPhotosToModule = async (renames: { lieuId: string; from: string; to: string; itemIds: string[] }[]): Promise<void> => {
+    try {
+        for (const r of renames) {
+            const ids = new Set(r.itemIds);
+            const photos = await db.photos.where('moduleId').equals(r.from).toArray();
+            for (const photo of photos) {
+                if (photo.lieuId === r.lieuId && ids.has(photo.itemId)) await db.photos.update(photo.id, { moduleId: r.to });
+            }
+        }
+    } catch (error) {
+        console.error('Rattachement des photos au module renommé impossible (non bloquant) :', error);
+    }
+};
+
+/** Extension de la ligne B (Parc du Canal, Labège Madron) : stations FUTURES
+ *  tant qu'elles ne sont pas mises en service. Les bases antérieures les
+ *  portaient en service (migration Dexie v10) : leurs modules repassent en
+ *  « futur » — saisies, relevés et identifiants intacts, simplement hors des
+ *  statistiques d'exploitation. Idempotente. Mute `lieux`. */
+export const migrateLineBExtensionFuture = (lieux: Lieu[]): boolean => {
+    let changed = false;
+    for (const lieu of lieux) {
+        if (!LINE_B_EXTENSION_LIEUX.has(lieu.name)) continue; // Labège Madron porte aussi la ligne C : seuls ses modules B comptent
+        for (const module of lieu.modules) {
+            if (module.line !== 'B') continue;
+            if (!module.isFuture) { module.isFuture = true; changed = true; }
+            if (module.type === AuditModuleType.DAT) {
+                for (const station of (module.data as ModeData).stations ?? []) {
+                    if (!station.isFuture) { station.isFuture = true; changed = true; }
+                }
+            }
+        }
+    }
+    return changed;
 };

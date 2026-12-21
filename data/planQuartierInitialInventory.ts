@@ -78,7 +78,11 @@ export const PLAN_QUARTIER_INITIAL_INVENTORY: PlanQuartierInitialEntry[] = [
     // support (totem, ascenseur) n'est qu'un contexte d'implantation : tout
     // autre élément posé dessus (pictogramme cognitif…) reste un inventaire
     // séparé. Les 78×100 / 78×120 en station feront l'objet d'une autre passe.
-    { stationName: 'Bagatelle', line: 'A', modelId: 'pdq-78x100', quantity: 2, location: 'Totem', implantationContext: 'totem' },
+    // Bagatelle (confirmé par l'exploitant) : 2 totems physiques, mais 2 plans
+    // au total — 1 plan classique + 1 sur caisson d'ascenseur. Le nombre de
+    // plans ne se déduit JAMAIS du nombre de totems ; le support exact du
+    // plan classique reste à confirmer au terrain (aucun contexte affirmé).
+    { stationName: 'Bagatelle', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Support à confirmer sur le terrain', comment: 'Plan classique — rattachement au support non confirmé' },
     { stationName: 'Bagatelle', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Ascenseur extérieur', implantationContext: 'ascenseur-exterieur' },
     { stationName: 'Mermoz', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Totem', implantationContext: 'totem' },
     { stationName: 'Mermoz', line: 'A', modelId: 'pdq-78x100', quantity: 1, location: 'Ascenseur extérieur', implantationContext: 'ascenseur-exterieur' },

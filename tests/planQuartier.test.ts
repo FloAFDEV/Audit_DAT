@@ -697,13 +697,13 @@ describe('store.ts — plans de quartier des caisses automatiques de P+R', () =>
         // Ventilation complète du patrimoine — le total ne masque jamais
         // d'où il vient, et les 10 plans de caisse auto n'y comptent qu'une
         // fois (sinon 67 au lieu de 57).
-        expect(index.byReference.get('pdq-78x100')?.installedCount).toBe(52); // dont les 2 totems d'Arènes
+        expect(index.byReference.get('pdq-78x100')?.installedCount).toBe(51); // dont les 2 totems d'Arènes ; Bagatelle : 2 plans (et non 3)
         expect(index.byReference.get('pdq-78x120')?.installedCount).toBe(14);
         expect(index.byReference.get('pdq-78x120-dibond')?.installedCount).toBe(2);
         expect(index.byReference.get('pem3d-120x80')?.installedCount).toBe(10);
         const pdqTotal = ['pdq-78x100', 'pdq-78x120', 'pdq-adhesif', 'pdq-vitrophanie', 'pdq-78x120-dibond', 'pem3d-120x80']
             .reduce((sum, id) => sum + (index.byReference.get(id)?.installedCount ?? 0), 0);
-        expect(pdqTotal).toBe(93);
+        expect(pdqTotal).toBe(92); // Bagatelle : 2 plans (et non 3)
     });
 
     it('le contexte d\'implantation survit à un export/import complet', async () => {
@@ -803,7 +803,8 @@ describe('store.ts — plans de quartier des caisses automatiques de P+R', () =>
         expect(onTotem(occurrencesOf('François Verdier')[0])).toBe(true);
 
         // Relevé totems / ascenseurs extérieurs : supports distincts, plans indépendants.
-        expect(occurrencesOf('Bagatelle').map(o => o.implantationContext).sort()).toEqual(['ascenseur-exterieur', 'totem', 'totem']);
+        // Bagatelle : 2 totems physiques mais 2 plans (1 classique, support à confirmer + 1 sur caisson).
+        expect(occurrencesOf('Bagatelle').map(o => o.implantationContext)).toEqual([undefined, 'ascenseur-exterieur']);
         expect(occurrencesOf('Jolimont').map(o => [o.location, o.implantationContext])).toEqual([['Ascenseur extérieur', 'ascenseur-exterieur']]);
         expect(occurrencesOf('Minimes - Claude Nougaro')).toHaveLength(3);
         // Ramonville : plans en station, aucun support extérieur attribué.

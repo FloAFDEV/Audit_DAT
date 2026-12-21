@@ -93,9 +93,9 @@ describe('R1 / A2 — un seul parcours du catalogue pour la Nomenclature et le p
         expect(REFERENCES_MIGRATED_TO_PLAN_QUARTIER.has('adca12')).toBe(true);
         expect(inventory.get('adca12')).toBe(0);
         // Références actives clés, inchangées.
-        expect(inventory.get('eca-1')).toBe(255);
-        expect(inventory.get('eca-11')).toBe(303);
-        expect(inventory.get('pdq-78x100')).toBe(52);
+        expect(inventory.get('eca-1')).toBe(249); // hors extension B (CLB, future)
+        expect(inventory.get('eca-11')).toBe(297);
+        expect(inventory.get('pdq-78x100')).toBe(51); // Bagatelle : 2 plans (et non 3)
     }, 60000);
 
     it('le parcours avec désactivées ne diffère du parcours actif que par les références désactivées', async () => {

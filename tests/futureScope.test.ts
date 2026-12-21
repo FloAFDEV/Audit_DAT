@@ -137,16 +137,23 @@ describe('station en service', () => {
         expect(stats.stationCountB).toBe(LINE_B_STATIONS.filter(s => !s.isFuture).length);
     });
 
-    it('cas 7 — Parc du Canal et Labège Madron : en service, comptées, leurs données dans les calculs', async () => {
+    it('cas 7 — Parc du Canal et Labège Madron (CLB) : futures, préparables, hors des calculs d\'exploitation', async () => {
         const lieux = await generateInitialLieuxDataAsync();
         const stats = runStats(lieux).globalCounts;
-        const bIds = REGISTRY_LINE_B.filter(s => !s.isFuture).map(s => s.id);
-        expect(bIds).toEqual(expect.arrayContaining(['sta-b-21', 'sta-b-22']));
+        const bFutureIds = REGISTRY_LINE_B.filter(s => s.isFuture).map(s => s.id);
+        expect(bFutureIds).toEqual(['sta-b-21', 'sta-b-22']);
+        expect(stats.stationCountB).toBe(20);
         expect(stats.stationCountB).toBe(LINE_B_STATIONS.filter(s => !s.isFuture).length);
 
+        // Leurs modules existent (accessibles, préparables) mais ne comptent pas.
+        for (const name of ['Parc du Canal', 'Labège Madron']) {
+            const modulesB = lieux.find(l => l.name === name)!.modules.filter(m => m.line === 'B');
+            expect(modulesB.length).toBeGreaterThan(0);
+            expect(modulesB.every(m => m.isFuture)).toBe(true);
+        }
         const patrimoine = buildPatrimoineIndex(lieux, refs);
         for (const name of ['Parc du Canal', 'Labège Madron']) {
-            expect(patrimoine.implantations.some(i => i.lieuName === name && i.line === 'B')).toBe(true);
+            expect(patrimoine.implantations.some(i => i.lieuName === name && i.line === 'B')).toBe(false);
         }
     });
 });

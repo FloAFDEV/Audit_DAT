@@ -4,10 +4,10 @@
 // - exploitation actuelle (isModuleInCurrentScope) : tout module en
 //   service, aucun module futur, quelle que soit la ligne ;
 // - saisie / préparation (isModuleEditable) : en service, ou futur sur
-//   les lignes C et AEROPORT uniquement.
+//   les lignes B (extension), C et AEROPORT uniquement.
 // Remplace l'ancienne règle unique qui gardait les modules futurs B/C/
 // AEROPORT dans tous les calculs : la ligne B n'est plus une exception
-// (Parc du Canal et Labège Madron sont en service).
+// (Parc du Canal et Labège Madron sont des stations futures, préparables).
 // =================================================================
 import { describe, it, expect } from 'vitest';
 import { isModuleInCurrentScope, isModuleEditable } from '../utils/moduleScope';
@@ -30,7 +30,7 @@ describe('périmètres d\'un module (exploitation / saisie)', () => {
         ['C futur', true, 'C', [false, true]],
         ['Aéroport futur', true, 'AEROPORT', [false, true]],
         ['A futur', true, 'A', [false, false]],
-        ['B futur', true, 'B', [false, false]],
+        ['B futur (extension CLB)', true, 'B', [false, true]],
         ['Tram futur', true, 'TRAM', [false, false]],
     ] as const)('%s → exploitation / saisie', (_label, isFuture, line, expected) => {
         expect(scopes(isFuture, line)).toEqual(expected);
@@ -63,17 +63,17 @@ describe('périmètres sur les données réelles (data/builder.ts)', () => {
         expect(isModuleEditable({ isFuture: station.isFuture, line: datAero.line })).toBe(true);
     });
 
-    it('Parc du Canal et Labège Madron : en service, exploités et éditables, données présentes', async () => {
+    it('Parc du Canal et Labège Madron : futures — préparables mais hors exploitation, données présentes', async () => {
         for (const id of ['sta-b-21', 'sta-b-22']) {
             const def = REGISTRY_LINE_B.find(s => s.id === id)!;
-            expect(def.isFuture).toBe(false);
-            expect(def.isActive).toBe(true);
+            expect(def.isFuture).toBe(true);
+            expect(def.isActive).toBe(false);
         }
         const lieux = await generateInitialLieuxDataAsync();
         for (const name of ['Parc du Canal', 'Labège Madron']) {
             const modulesB = lieux.find(l => l.name === name)!.modules.filter(m => m.line === 'B');
             expect(modulesB.length).toBeGreaterThan(0);
-            expect(modulesB.every(m => isModuleInCurrentScope(m) && isModuleEditable(m))).toBe(true);
+            expect(modulesB.every(m => !isModuleInCurrentScope(m) && isModuleEditable(m))).toBe(true);
         }
     });
 });

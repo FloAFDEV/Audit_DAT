@@ -39,6 +39,9 @@ import {
     migrateT1PlanQuartierDimensions,
     migrateTramSingleDirectionDats,
     reconcilePlanQuartier,
+    migrateLineBExtensionFuture,
+    relinkPhotosToModule,
+    logPlanQuartierSeedReport,
     removePrCaisseAuto,
     seedPlanQuartierInitialInventory,
     withPdqVitrophanieReference,
@@ -234,6 +237,7 @@ export const DATA_VERSION = 'v13.2';
 /** Migrations et opérations structurelles : interface publique inchangée. */
 export {
     migrateStationRenames,
+    migrateLineBExtensionFuture,
     migrateDatAdhesiveScope,
     migratePmrFloorExtraAccessPoints,
     migrateTramSingleDirectionDats,
@@ -709,6 +713,8 @@ const useAuditStore = create<AppState>((set, get) => {
                 const pdqReconciled = await reconcilePlanQuartier(data);
                 data = pdqReconciled.lieux;
                 if (pdqReconciled.changed) dataChanged = true;
+                // Extension B (CLB) : stations futures tant que non ouvertes.
+                if (migrateLineBExtensionFuture(data)) dataChanged = true;
 
                 // ECA : valideurs corrigés dans la source d'après les relevés
                 // terrain — alignés seulement si non audités, de type exactement
@@ -739,6 +745,9 @@ const useAuditStore = create<AppState>((set, get) => {
                         summary: 'Données du réseau migrées vers le format courant au démarrage',
                     });
                 }
+                // Après l'écriture : photos suivant un module renommé, conflits d'inventaire.
+                await relinkPhotosToModule(pdqReconciled.moduleRenames);
+                await logPlanQuartierSeedReport(pdqReconciled.seedReport);
                 await logArenesT1PlanQuartierMigration(arenesT1);
                 await logArenesCognitiveMigration(arenesCognitive);
                 await logEcaSourceAlignment(ecaAlignment, ecaAlignmentBackupFailed);
@@ -2068,6 +2077,7 @@ const useAuditStore = create<AppState>((set, get) => {
             //    un ancien export peut porter la cote T1 83 x 100, corrigée ici.
             const pdqReconciled = await reconcilePlanQuartier(payload.lieux);
             const finalLieux = pdqReconciled.lieux;
+            migrateLineBExtensionFuture(finalLieux);
             migrateT1PlanQuartierDimensions(finalLieux);
             const arenesT1 = migrateArenesT1PlanQuartier(finalLieux);
             const arenesCognitive = migrateArenesCognitivePictograms(finalLieux);
@@ -2088,6 +2098,8 @@ const useAuditStore = create<AppState>((set, get) => {
 
             // 4. Écriture unique, dans une seule transaction (lieux + référentiel).
             await applyImportPayload({ ...payload, lieux: finalLieux });
+            await relinkPhotosToModule(pdqReconciled.moduleRenames);
+            await logPlanQuartierSeedReport(pdqReconciled.seedReport);
             await logArenesT1PlanQuartierMigration(arenesT1);
             await logArenesCognitiveMigration(arenesCognitive);
 
