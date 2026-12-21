@@ -422,6 +422,11 @@ export interface PlanQuartierOccurrence {
     /** Date du premier relevé — repère utile tant que modelId reste
      *  absent (« découvert le, à intégrer au référentiel »). */
     discoveredAt: string; // ISO
+    /** Emplacement de l'inventaire initial (data/planQuartierInitialInventory.ts)
+     *  dont cet exemplaire est issu : ligne|station|modèle#rang. Absent pour
+     *  un exemplaire saisi sur le terrain. Permet au semis de reconnaître ses
+     *  propres exemplaires (et de respecter une suppression volontaire). */
+    seedKey?: string;
 }
 
 /** Données d'un module Plans de quartier — une entrée par station/ligne,
@@ -437,6 +442,11 @@ export interface PlanQuartierData {
     occurrences: PlanQuartierOccurrence[];
     lastCheckedAt?: string; // ISO
     comment: string;
+    /** Registre du semis de l'inventaire initial : `slot:<seedKey>` = emplacement
+     *  déjà semé (jamais recréé s'il a été supprimé depuis), `fix:<id>` =
+     *  correction d'inventaire déjà appliquée. Absent = module jamais traité
+     *  par le semis versionné (base antérieure). */
+    seedMarkers?: string[];
 }
 
 // =================================================================

@@ -55,7 +55,7 @@ describe('Filtre de l\'inventaire depuis un compteur', () => {
         expect(qty(datA, 'ad1')).toBe(51);
         expect(computeFocusedInventory(lieux, refs, focus({ moduleType: AuditModuleType.COGNITIVE_PICTOGRAMS, line: 'C' }))).toEqual([]);
         const pmrB = computeFocusedInventory(lieux, refs, focus({ moduleType: AuditModuleType.PMR_FLOOR_ADHESIVE, line: 'B' }));
-        expect(pmrB.reduce((s, r) => s + r.quantity, 0)).toBe(24);
+        expect(pmrB.reduce((s, r) => s + r.quantity, 0)).toBe(22); // hors extension B (CLB, future)
     });
 
     it('ne modifie jamais les données d\'origine', async () => {

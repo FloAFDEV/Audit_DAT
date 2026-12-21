@@ -2,10 +2,10 @@
 // =================================================================
 // Extension de la ligne B — deux stations RATTACHÉES à la ligne B (jamais
 // une ligne à part), mise en service prévue début 2027.
-// Présentation uniquement : le registre (isFuture) et les règles de
-// périmètre restent inchangés — leurs emplacements restent dans les totaux
-// actuels. L'interface les identifie pour ne jamais les présenter comme
-// des équipements dont la pose est confirmée.
+// Stations FUTURES (registre : isFuture) tant qu'elles ne sont pas ouvertes :
+// leurs modules restent accessibles et préparables, mais hors des totaux
+// d'exploitation (cf. utils/moduleScope.ts). Aucun code SI officiel n'est
+// documenté pour Labège Madron côté ligne B : volontairement absent.
 // =================================================================
 import { REGISTRY_LINE_B } from './stationRegistry';
 

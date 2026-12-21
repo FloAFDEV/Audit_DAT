@@ -337,14 +337,14 @@ describe('buildPatrimoineIndex — régression réseau réel (Posés = Nomenclat
     it("eca-1 = 255 implantations sur le réseau réel, comme la Nomenclature", async () => {
         const lieux = await generateInitialLieuxDataAsync();
         const index = buildPatrimoineIndex(lieux, REFERENCES);
-        expect(index.byReference.get('eca-1')?.installedCount).toBe(255);
+        expect(index.byReference.get('eca-1')?.installedCount).toBe(249);
     });
 
     it("une référence non concernée par la correction ZH/ZB garde son compte inchangé (eca-11 : un par ECA, aucune zone)", async () => {
         const lieux = await generateInitialLieuxDataAsync();
         const index = buildPatrimoineIndex(lieux, REFERENCES);
         const eca11 = index.byReference.get('eca-11')!;
-        expect(eca11.installedCount).toBe(303);
+        expect(eca11.installedCount).toBe(297);
         expect(index.implantations.filter(i => i.referenceId === 'eca-11').every(i => i.zone === undefined)).toBe(true);
     });
 });

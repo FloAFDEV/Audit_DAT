@@ -18,6 +18,8 @@ import { buildFullExportPayload, validateLieuxData } from './signageSerializer';
  * @param text The string to convert.
  * @returns The slugified string.
  */
+import { pdqSharedOwnerLine, pdqSharedStatusText } from './pdqSharedStations';
+
 export const slugify = (text: string): string => {
     if (!text) return '';
     return text
@@ -635,6 +637,15 @@ export const buildLieuxCsvContent = (lieux: Lieu[], references: SignageReference
                     }
                     case AuditModuleType.PLAN_QUARTIER: {
                         const data = module.data as PlanQuartierData;
+                        // Station sans exemplaire : une ligne de statut (jamais un équipement) —
+                        // « non renseigné » (à relever) ≠ « contrôlée, aucun plan » (absence confirmée).
+                        if ((data.occurrences ?? []).length === 0) {
+                            rows.push({
+                                ...baseRow,
+                                'Élément': module.name,
+                                'Statut': pdqSharedOwnerLine(module.line, data.stationName) ? pdqSharedStatusText(pdqSharedOwnerLine(module.line, data.stationName)!) : data.lastCheckedAt ? 'Contrôlée — aucun plan de quartier' : 'Non renseigné',
+                            });
+                        }
                         for (const occ of data.occurrences || []) {
                             // Cataloguée (modelId) → description figée du modèle ;
                             // découverte non cataloguée (adHocLabel) → décrite telle

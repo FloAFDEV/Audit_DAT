@@ -24,7 +24,7 @@ const pmrModules = (lieux: Lieu[]) =>
     lieux.flatMap(l => l.modules).filter(m => m.type === AuditModuleType.PMR_FLOOR_ADHESIVE);
 
 describe('Inventaire détaillé — PMR au sol', () => {
-    it('46 modules, 1 sans objet (Jean-Jaurès) → 45 adhésifs au total, une seule fois chacun', async () => {
+    it('46 modules (dont 2 de l\'extension B future), 1 sans objet (Jean-Jaurès) → 43 adhésifs d\'exploitation, une seule fois chacun', async () => {
         const lieux = await generateInitialLieuxDataAsync();
         const modules = pmrModules(lieux);
         expect(modules).toHaveLength(46);
@@ -33,16 +33,16 @@ describe('Inventaire détaillé — PMR au sol', () => {
             .toEqual([['Jean-Jaurès', 'Adhésifs PMR au Sol (Accès Historique)']]);
 
         const rows = pmrRows(lieux);
-        expect(rows.reduce((sum, r) => sum + r.quantity, 0)).toBe(45);
+        expect(rows.reduce((sum, r) => sum + r.quantity, 0)).toBe(43);
     });
 
-    it('répartition par matière réelle (relevé terrain) : 12 / 27 / 4 / 2 matière non renseignée (PTC, Labège)', async () => {
+    it('répartition par matière réelle (relevé terrain) : 12 / 27 / 4 ; extension B future (PTC, Labège) hors total', async () => {
         const rows = pmrRows(await generateInitialLieuxDataAsync());
         expect(qtyOf(rows, 'Vinyle WALL colle renforcée + plastification sol Ultra Protect')).toBe(12);
         expect(qtyOf(rows, 'Vinyle WALL colle renforcée + plastification sol traditionnelle')).toBe(27);
         expect(qtyOf(rows, 'Adhésif renforcé bitume')).toBe(4);
-        expect(qtyOf(rows, PMR_UNKNOWN_MATERIAL_LABEL)).toBe(2);
-        expect(rows).toHaveLength(4);
+        expect(rows.some(r => r.material === PMR_UNKNOWN_MATERIAL_LABEL)).toBe(false);
+        expect(rows).toHaveLength(3);
     });
 
     it('une implantation n\'apparaît que sur UNE ligne (vue station : Arènes = 1 adhésif, une seule matière)', async () => {
@@ -54,12 +54,12 @@ describe('Inventaire détaillé — PMR au sol', () => {
         expect(rows[0]).toMatchObject({ material: 'Vinyle WALL colle renforcée + plastification sol Ultra Protect', quantity: 1 });
     });
 
-    it('matière inconnue : reste « Matière non renseignée » (Labège Madron), jamais déduite', async () => {
+    it('Labège Madron (CLB future) : hors inventaire d\'exploitation, sa matière n\'est jamais déduite', async () => {
         const lieux = await generateInitialLieuxDataAsync();
         const labege = lieux.filter(l => l.modules.some(m =>
             m.type === AuditModuleType.PMR_FLOOR_ADHESIVE && (m.data as PMRFloorAdhesiveData).stationName === 'Labège Madron'));
         const rows = pmrRows(labege).filter(r => r.quantity > 0);
-        expect(rows).toEqual([expect.objectContaining({ material: PMR_UNKNOWN_MATERIAL_LABEL, quantity: 1 })]);
+        expect(rows).toEqual([]);
     });
 
     it('un module passé « sans objet » sort du total ; aucune ligne « non renseignée » quand toutes les matières sont connues', async () => {
@@ -67,7 +67,7 @@ describe('Inventaire détaillé — PMR au sol', () => {
         const basso = pmrModules(lieux).find(m => (m.data as PMRFloorAdhesiveData).stationName === 'Basso Cambo')!;
         (basso.data as PMRFloorAdhesiveData).isNotApplicable = true;
         const rows = pmrRows(lieux);
-        expect(rows.reduce((sum, r) => sum + r.quantity, 0)).toBe(44);
+        expect(rows.reduce((sum, r) => sum + r.quantity, 0)).toBe(42);
         expect(qtyOf(rows, 'Vinyle WALL colle renforcée + plastification sol Ultra Protect')).toBe(11);
 
         const known = lieux.filter(l => l.name === 'Arènes');
