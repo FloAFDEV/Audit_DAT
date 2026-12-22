@@ -6,7 +6,7 @@ import { AUDIT_CATEGORIES } from '../data/config';
 import { CategoryIcon } from './CategoryIcon';
 import { ModuleIcon } from './ModuleIcon';
 import { CognitivePictogramVisual } from './CognitivePictogramVisual';
-import { LINE_A_STATIONS, LINE_B_STATIONS, LINE_C_STATIONS, TRAM_STATIONS, TELEO_STATIONS } from '../data/stations';
+import { STATIONS_BY_CATEGORY } from '../data/stations';
 import { exportMaintenanceListToCsv } from '../utils/csvExporter';
 import { compareNatural } from '../utils/naturalSort';
 import toast from 'react-hot-toast';
@@ -19,13 +19,7 @@ interface MaintenanceListModalProps {
 }
 
 // Mapping des stations par ligne pour le tri géographique
-const STATION_LISTS: Partial<Record<AuditCategory, Partial<Station>[]>> = {
-    'METRO_A': LINE_A_STATIONS,
-    'METRO_B': LINE_B_STATIONS,
-    'METRO_C': LINE_C_STATIONS,
-    'TRAM': TRAM_STATIONS,
-    'TELEO': TELEO_STATIONS,
-};
+const STATION_LISTS = STATIONS_BY_CATEGORY; // source d'ordre unique (data/stations.ts)
 
 // Ordre de priorité des types d'audit pour le tri
 const AUDIT_TYPE_PRIORITY: AuditModuleType[] = [
@@ -44,7 +38,7 @@ const MaintenanceListModal: React.FC<MaintenanceListModalProps> = ({ isOpen, onC
 
     const sortedItems = useMemo(() => {
         // 1. Définir l'ordre des catégories
-        const categoryOrder: (AuditCategory | undefined)[] = ['METRO_A', 'METRO_B', 'METRO_C', 'TRAM', 'TELEO', 'PR', undefined];
+        const categoryOrder: (AuditCategory | undefined)[] = ['METRO_A', 'METRO_B', 'METRO_C', 'TRAM', 'TELEO', 'LAE', 'PR', undefined];
         
         // 2. Créer une map d'index pour chaque station sur sa ligne pour un accès rapide O(1)
         const stationIndexMaps = new Map<string, Map<string, number>>();

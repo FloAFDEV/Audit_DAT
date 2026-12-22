@@ -699,11 +699,11 @@ describe('store.ts — plans de quartier des caisses automatiques de P+R', () =>
         // fois (sinon 67 au lieu de 57).
         expect(index.byReference.get('pdq-78x100')?.installedCount).toBe(55); // dont les 2 totems d'Arènes ; Bagatelle 3, Reynerie 1, La Vache 2
         expect(index.byReference.get('pdq-78x120')?.installedCount).toBe(14);
-        expect(index.byReference.get('pdq-78x120-dibond')?.installedCount).toBe(2);
+        expect(index.byReference.get('pdq-78x120-dibond')?.installedCount).toBe(3); // + Basso Cambo (grillage vers P+R2)
         expect(index.byReference.get('pem3d-120x80')?.installedCount).toBe(10);
         const pdqTotal = ['pdq-78x100', 'pdq-78x120', 'pdq-adhesif', 'pdq-vitrophanie', 'pdq-78x120-dibond', 'pem3d-120x80']
             .reduce((sum, id) => sum + (index.byReference.get(id)?.installedCount ?? 0), 0);
-        expect(pdqTotal).toBe(96); // Bagatelle 3 plans, Reynerie 1, La Vache 2
+        expect(pdqTotal).toBe(97); // Bagatelle 3 plans, Reynerie 1, La Vache 2, Basso Cambo dibond 1
     });
 
     it('le contexte d\'implantation survit à un export/import complet', async () => {

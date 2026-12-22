@@ -132,6 +132,8 @@ export const PLAN_QUARTIER_INITIAL_INVENTORY: PlanQuartierInitialEntry[] = [
     { stationName: 'Borderouge', line: 'B', modelId: 'pem3d-120x80', quantity: 1, location: 'Pupitre · dos gris RAL 7016' },
     { stationName: 'Argoulets', line: 'A', modelId: 'pem3d-120x80', quantity: 1 },
     { stationName: 'Basso Cambo', line: 'A', modelId: 'pem3d-120x80', quantity: 1 },
+    // Basso Cambo (confirmé par le responsable métier) : 1 plan 78×120 dibond fixé au grillage vers P+R2.
+    { stationName: 'Basso Cambo', line: 'A', modelId: 'pdq-78x120-dibond', quantity: 1, location: 'Fixé au grillage vers P+R2' },
     { stationName: 'Balma-Gramont', line: 'A', modelId: 'pem3d-120x80', quantity: 1 },
     // Arènes : trois PEM 3D réels, géo-orientés différemment — distingués
     // par leur implantation connue, jamais par un numéro d'exemplaire.
