@@ -1,4 +1,4 @@
-import { Station } from '../types';
+import { Station, AuditCategory } from '../types';
 import {
     REGISTRY_LINE_A,
     REGISTRY_LINE_B,
@@ -82,3 +82,17 @@ export const AEROPORT_EXPRESS_STATIONS: Partial<Station>[] = ACTIVE_LINES.AEROPO
     ? [HUB_BLAGNAC, ...REGISTRY_AEROPORT_EXPRESS.map(mapDefToStation)]
     : [];
 
+/* =========================
+   ORDRE PHYSIQUE PAR CATÉGORIE D'AUDIT — SOURCE UNIQUE
+   Listes ordonnées dans le sens de circulation, consommées par la liste des
+   lieux (useLieuList) et la liste de maintenance : aucun tri dispersé.
+   LAE (vers l'aéroport) : Blagnac (arrêt commun T1) → Nadot → Daurat → Aéroport.
+========================= */
+export const STATIONS_BY_CATEGORY: Partial<Record<AuditCategory, Partial<Station>[]>> = {
+    METRO_A: LINE_A_STATIONS,
+    METRO_B: LINE_B_STATIONS,
+    METRO_C: LINE_C_STATIONS,
+    TRAM: TRAM_STATIONS,
+    TELEO: TELEO_STATIONS,
+    LAE: AEROPORT_EXPRESS_STATIONS,
+};

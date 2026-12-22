@@ -90,11 +90,11 @@ describe('progression « Plans de quartier → Tram T1 »', () => {
         occ('Palais de Justice', 'B')[0].status = AdhesiveStatus.OK;
         t1Plans('Hippodrome').meett[0].status = EquipmentStatusType.OK;
 
-        expect(getCategoryProgress(lieux, 'METRO_A', PDQ)).toBeCloseTo(100 * 2 / 45, 5); // 2 / 45 (41 + 2 totems d'Arènes + Bagatelle 3 plans + Reynerie)
+        expect(getCategoryProgress(lieux, 'METRO_A', PDQ)).toBeCloseTo(100 * 2 / 46, 5); // 2 / 46 (… + Basso Cambo dibond)
         expect(getCategoryProgress(lieux, 'METRO_B', PDQ)).toBeCloseTo(100 / 55, 5);
         expect(getCategoryProgress(lieux, 'TELEO', PDQ)).toBe(0);
         expect(getCategoryProgress(lieux, 'LAE', PDQ)).toBe(0);
-        expect(getCategoryProgress(lieux, 'ALL', PDQ)).toBeCloseTo(100 * 3 / 96, 5); // 3 / 96
+        expect(getCategoryProgress(lieux, 'ALL', PDQ)).toBeCloseTo(100 * 3 / 97, 5); // 3 / 97
         expect(getLieuProgress(lieu('Arènes'), PDQ, 'METRO_A')).toBeCloseTo(25, 5); // 2 / 8
         expect(getLieuProgress(lieu('Palais de Justice'), PDQ, 'METRO_B')).toBe(50);
         // Équipements Station : logique actuelle, plans T1 inclus — 1 / 656

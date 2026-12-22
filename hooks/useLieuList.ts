@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { Lieu, AuditModuleType, AuditCategory, ModeData, Station } from '../types';
 import { getLieuxForCategory } from '../data/builder';
 import { AUDIT_CATEGORIES, AUDIT_MODULES_CONFIG } from '../data/config';
-import { LINE_A_STATIONS, LINE_B_STATIONS, LINE_C_STATIONS, TRAM_STATIONS, TELEO_STATIONS } from '../data/stations';
+import { STATIONS_BY_CATEGORY } from '../data/stations';
 
 interface UseLieuListProps {
     lieux: Lieu[];
@@ -12,13 +12,7 @@ interface UseLieuListProps {
     activeAuditFilters: AuditModuleType[];
 }
 
-const lineStationsMap: { [key in AuditCategory]?: Partial<Station>[] } = {
-    METRO_A: LINE_A_STATIONS,
-    METRO_B: LINE_B_STATIONS,
-    METRO_C: LINE_C_STATIONS,
-    TRAM: TRAM_STATIONS,
-    TELEO: TELEO_STATIONS,
-};
+const lineStationsMap = STATIONS_BY_CATEGORY; // source d'ordre unique (data/stations.ts)
 
 const AUDIT_TYPE_ORDER = AUDIT_MODULES_CONFIG.map(config => config.type);
 
