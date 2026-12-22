@@ -176,6 +176,28 @@ describe('Exhaustivité PDQ — semis, imports, stats, CSV', () => {
         expect(pdq(lieux, 'Basso Cambo').inventoryConfirmedAt).toBe('2026-10-01T00:00:00.000Z');
     });
 
+    it('protection du semis par lastCheckedAt (anciennes stations vides) : jamais exhaustive, aucune perte ni création', async () => {
+        let lieux = clone((await reconcilePlanQuartier(await generateInitialLieuxDataAsync())).lieux);
+        const old = '2026-09-12T10:00:00.000Z';
+        const d = pdq(lieux, 'Reynerie');
+        d.occurrences = []; d.lastCheckedAt = old; d.comment = 'rien vu en septembre';
+        delete d.seedMarkers; // base antérieure au registre : le semis réévalue la station
+        const others = clone(lieux.filter(l => l.name !== 'Reynerie'));
+        const report: PlanQuartierSeedReport = { conflicts: [] } as any;
+        for (let i = 0; i < 3; i++) seedPlanQuartierInitialInventory(lieux, report);
+        for (let i = 0; i < 3; i++) lieux = (await reconcilePlanQuartier(lieux)).lieux;
+        const after = pdq(lieux, 'Reynerie');
+        expect(after.occurrences).toEqual([]);              // aucune création automatique
+        expect(after.lastCheckedAt).toBe(old);               // date conservée
+        expect(after.comment).toBe('rien vu en septembre');  // commentaire conservé
+        expect(after.inventoryConfirmedAt).toBeUndefined();  // jamais exhaustive
+        expect(isInventoryConfirmed(after)).toBe(false);
+        expect(inventoryLabel(after)).toBe('Partiel');
+        expect(getModuleProgress(pdqModule(lieux, 'Reynerie')).statusText).toBe('Contrôlée — inventaire non confirmé');
+        expect(report.conflicts.some(c => c.stationName === 'Reynerie')).toBe(true); // signalé, jamais résolu en silence
+        expect(clone(lieux.filter(l => l.name !== 'Reynerie'))).toEqual(others);      // aucun autre patrimoine modifié
+    });
+
     it('import d\'une ancienne sauvegarde : partiel ; export courant : confirmation et historique réimportés à l\'identique', async () => {
         const lieux = await boot();
         const oldJson = JSON.stringify({ exportDate: new Date().toISOString(), formatVersion: 2, data: clone(lieux), signageReferences: refs });
