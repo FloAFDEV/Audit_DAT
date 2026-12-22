@@ -7,6 +7,7 @@ import { ModuleIcon } from './ModuleIcon';
 import { ReferenceVisual } from './ReferenceVisual';
 import { formatDimensions, STATUS_LABELS } from './cockpit/labels';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
+import { isInventoryConfirmed, inventoryNeedsReconfirmation } from '../utils/pdqInventory';
 
 interface PlanQuartierAuditFormProps {
   module: AuditModule;
@@ -18,7 +19,8 @@ interface PlanQuartierAuditFormProps {
   onLocationChange: (occurrenceId: string, location: string) => void;
   onMeasuredDimensionsChange: (occurrenceId: string, dimensions: SignageDimensions | undefined) => void;
   onNewConstat: (occurrenceId: string) => void;
-  onMarkChecked: () => void;
+  onConfirmInventory: (note?: string) => void | Promise<unknown>;
+  onReopenInventory: () => void | Promise<unknown>;
   onCommentChange: (comment: string) => void;
   onReset: () => void;
   onBack: () => void;
@@ -57,7 +59,7 @@ const formatDate = (iso: string): string => {
 const PlanQuartierAuditForm: React.FC<PlanQuartierAuditFormProps> = (props) => {
   const {
     module, signageReferences, onAddOccurrence, onRemoveOccurrence, onStatusChange, onOccurrenceCommentChange,
-    onLocationChange, onMeasuredDimensionsChange, onNewConstat, onMarkChecked, onCommentChange, onReset, onBack,
+    onLocationChange, onMeasuredDimensionsChange, onNewConstat, onConfirmInventory, onReopenInventory, onCommentChange, onReset, onBack,
   } = props;
   const data = module.data as PlanQuartierData;
   const sharedOwner = pdqSharedOwnerLine(module.line, data.stationName);
@@ -91,7 +93,16 @@ const PlanQuartierAuditForm: React.FC<PlanQuartierAuditFormProps> = (props) => {
   const relevantOccurrences = data.occurrences.filter(o => o.status !== AdhesiveStatus.NotApplicable);
   const progress = relevantOccurrences.length > 0
     ? (relevantOccurrences.filter(o => o.status !== AdhesiveStatus.NotChecked).length / relevantOccurrences.length) * 100
-    : (data.lastCheckedAt ? 100 : 0);
+    : (data.inventoryConfirmedAt || data.lastCheckedAt ? 100 : 0);
+
+  // Exhaustivité de l'inventaire de la station : notion distincte de la
+  // progression des contrôles (barre de progression ci-dessus).
+  const inventoryConfirmed = isInventoryConfirmed(data);
+  const needsReconfirm = inventoryNeedsReconfirmation(data);
+  const [askConfirmInventory, setAskConfirmInventory] = useState(false);
+  const [showAbsentModels, setShowAbsentModels] = useState(false);
+  const absentModels = inventoryConfirmed ? models.filter(r => !(occurrencesByModel.get(r.id)?.length)) : [];
+  const listedModels = inventoryConfirmed ? models.filter(r => !!occurrencesByModel.get(r.id)?.length) : models;
 
   const [expandedHistory, setExpandedHistory] = useState<Record<string, boolean>>({});
   const [showAdHocForm, setShowAdHocForm] = useState(false);
@@ -222,44 +233,8 @@ const PlanQuartierAuditForm: React.FC<PlanQuartierAuditFormProps> = (props) => {
     );
   };
 
-  return (
-    <AuditFormLayout
-      module={module}
-      customIcon={<ModuleIcon type={module.type} className="w-8 h-8 text-gray-700 dark:text-slate-300 flex-shrink-0" />}
-      title={module.name}
-      station={data.stationName}
-      progress={progress}
-      onBack={onBack}
-      onReset={onReset}
-      resetConfirmTitle="Réinitialiser l'audit"
-      resetConfirmMessage={`Êtes-vous sûr de vouloir réinitialiser « ${module.name} » ?\n\nStation : ${data.stationName}\n\nTous les exemplaires recensés et leur historique de constats seront supprimés (une trace reste dans Archives).`}
-      comment={data.comment}
-      onCommentChange={onCommentChange}
-    >
-      {data.occurrences.length === 0 && (
-        <div className="p-6 bg-slate-50 dark:bg-slate-800/50 border-b border-dashed border-gray-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            {sharedOwner
-              ? <>Station commune : les plans de quartier sont recensés sur le module de la ligne {sharedOwner} (aucun doublon ici).</>
-              : data.lastCheckedAt
-              ? <>Station contrôlée le {formatDate(data.lastCheckedAt)} — aucun plan de quartier trouvé.</>
-              : <>
-                  <span className="mr-2 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-700 px-2 py-1 rounded-full">Non renseigné</span>
-                  Aucun plan de quartier recensé pour cette station : ajoutez un exemplaire ci-dessous, ou confirmez qu'il n'y en a pas.
-                </>}
-          </p>
-          {!sharedOwner && <button
-            onClick={onMarkChecked}
-            className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 dark:bg-slate-700/50 dark:text-slate-200 dark:ring-slate-600 dark:hover:bg-slate-700 whitespace-nowrap"
-          >
-            <ShieldCheck className="w-4 h-4" /> Confirmer : aucun élément trouvé
-          </button>}
-        </div>
-      )}
-
-      <ul className="divide-y divide-gray-200 dark:divide-slate-700">
-        {models.map((ref) => {
-          const occurrences = occurrencesByModel.get(ref.id) ?? [];
+  const renderModel = (ref: SignageReference) => {
+    const occurrences = occurrencesByModel.get(ref.id) ?? [];
           const dimensions = formatDimensions(ref.dimensions);
           const isFixedCount = FIXED_COUNT_MODEL_IDS.has(ref.id);
 
@@ -275,8 +250,10 @@ const PlanQuartierAuditForm: React.FC<PlanQuartierAuditFormProps> = (props) => {
                     </span>
                   </h3>
                 </div>
-                <span className="flex-shrink-0 text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-900/30 px-2 py-1 rounded-full">
-                  {occurrences.length} recensé{occurrences.length > 1 ? 's' : ''}
+                <span className={`flex-shrink-0 text-xs font-bold uppercase tracking-wider px-2 py-1 rounded-full ${occurrences.length > 0 ? 'text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-900/30' : 'text-slate-600 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-700'}`}>
+                  {occurrences.length > 0
+                    ? <>{occurrences.length} recensé{occurrences.length > 1 ? 's' : ''}</>
+                    : inventoryConfirmed ? 'Absent (inventaire confirmé)' : 'Non renseigné'}
                 </span>
               </div>
               <ul className="divide-y divide-gray-200 dark:divide-slate-700 bg-white dark:bg-slate-800">
@@ -295,7 +272,91 @@ const PlanQuartierAuditForm: React.FC<PlanQuartierAuditFormProps> = (props) => {
               )}
             </li>
           );
-        })}
+  };
+
+  return (
+    <AuditFormLayout
+      module={module}
+      customIcon={<ModuleIcon type={module.type} className="w-8 h-8 text-gray-700 dark:text-slate-300 flex-shrink-0" />}
+      title={module.name}
+      station={data.stationName}
+      progress={progress}
+      onBack={onBack}
+      onReset={onReset}
+      resetConfirmTitle="Réinitialiser l'audit"
+      resetConfirmMessage={`Êtes-vous sûr de vouloir réinitialiser « ${module.name} » ?\n\nStation : ${data.stationName}\n\nTous les exemplaires recensés et leur historique de constats seront supprimés (une trace reste dans Archives).`}
+      comment={data.comment}
+      onCommentChange={onCommentChange}
+    >
+      {sharedOwner ? (
+        <div className="p-6 bg-slate-50 dark:bg-slate-800/50 border-b border-dashed border-gray-200 dark:border-slate-700">
+          <p className="text-sm text-slate-500 dark:text-slate-400">Station commune : les plans de quartier sont recensés sur le module de la ligne {sharedOwner} (aucun doublon ici).</p>
+        </div>
+      ) : (
+        <div className="p-6 bg-slate-50 dark:bg-slate-800/50 border-b border-dashed border-gray-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="text-sm text-slate-500 dark:text-slate-400">
+            {inventoryConfirmed ? (
+              <>
+                <span className="mr-2 text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-900/30 px-2 py-1 rounded-full">Inventaire confirmé exhaustif</span>
+                Confirmé le {formatDate(data.inventoryConfirmedAt!)}{data.inventoryNote ? ` — ${data.inventoryNote}` : ''}. Les modèles sans exemplaire sont considérés absents.
+              </>
+            ) : (
+              <>
+                <span className="mr-2 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-700 px-2 py-1 rounded-full">Inventaire partiel</span>
+                {needsReconfirm
+                  ? <>Inventaire rouvert le {formatDate(data.inventoryHistory![data.inventoryHistory!.length - 1].reopenedAt)} (exemplaire {data.inventoryHistory![data.inventoryHistory!.length - 1].reason === 'occurrence-removed' ? 'retiré' : data.inventoryHistory![data.inventoryHistory!.length - 1].reason === 'reset' ? 'réinitialisé' : 'ajouté'}) — l'exhaustivité doit être reconfirmée.</>
+                  : <>Les modèles « Non renseigné » ne prouvent pas une absence sur le terrain.</>}
+                {data.occurrences.length === 0 && data.lastCheckedAt && (
+                  <> Ancien contrôle du {formatDate(data.lastCheckedAt)} : aucun plan trouvé, non confirmé comme inventaire exhaustif.</>
+                )}
+              </>
+            )}
+          </div>
+          {inventoryConfirmed ? (
+            <button
+              onClick={() => onReopenInventory()}
+              className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 dark:bg-slate-700/50 dark:text-slate-200 dark:ring-slate-600 dark:hover:bg-slate-700 whitespace-nowrap"
+            >
+              <RotateCcw className="w-4 h-4" /> Rouvrir l'inventaire
+            </button>
+          ) : askConfirmInventory ? (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <span className="text-sm text-slate-700 dark:text-slate-200">Tous les plans de la station sont-ils recensés ?</span>
+              <button
+                onClick={async () => { await onConfirmInventory(); setAskConfirmInventory(false); }}
+                className="px-3 py-1.5 text-sm font-medium rounded-md bg-teal-700 text-white hover:bg-teal-800 whitespace-nowrap"
+              >Oui, confirmer</button>
+              <button
+                onClick={() => setAskConfirmInventory(false)}
+                className="px-3 py-1.5 text-sm font-medium rounded-md bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 dark:bg-slate-700/50 dark:text-slate-200 dark:ring-slate-600 whitespace-nowrap"
+              >Annuler</button>
+            </div>
+          ) : (
+            <button
+              onClick={() => setAskConfirmInventory(true)}
+              className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 dark:bg-slate-700/50 dark:text-slate-200 dark:ring-slate-600 dark:hover:bg-slate-700 whitespace-nowrap"
+            >
+              <ShieldCheck className="w-4 h-4" /> Confirmer l'inventaire exhaustif
+            </button>
+          )}
+        </div>
+      )}
+
+      <ul className="divide-y divide-gray-200 dark:divide-slate-700">
+        {listedModels.map(renderModel)}
+
+        {absentModels.length > 0 && (
+          <li className="bg-slate-50/50 dark:bg-slate-900/20">
+            <button
+              onClick={() => setShowAbsentModels(v => !v)}
+              aria-expanded={showAbsentModels}
+              className="w-full px-6 py-3 text-left text-sm font-medium text-slate-600 dark:text-slate-300 hover:underline"
+            >
+              {absentModels.length} modèle{absentModels.length > 1 ? 's' : ''} absent{absentModels.length > 1 ? 's' : ''} (inventaire confirmé) — {showAbsentModels ? 'masquer' : 'afficher / ajouter un exemplaire'}
+            </button>
+            {showAbsentModels && <ul className="divide-y divide-gray-200 dark:divide-slate-700">{absentModels.map(renderModel)}</ul>}
+          </li>
+        )}
 
         {(adHocOccurrences.length > 0 || showAdHocForm) && (
           <li className="bg-amber-50/60 dark:bg-amber-900/10">

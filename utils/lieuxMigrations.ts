@@ -346,8 +346,9 @@ const seedGroupWithoutRegistry = (
  *    doublon) ;
  *  - emplacement déjà semé dont l'exemplaire a disparu → SUPPRESSION VOLONTAIRE :
  *    jamais recréé ;
- *  - station CONTRÔLÉE sans plan (`lastCheckedAt`, aucun exemplaire) : rien n'est
- *    créé, le conflit avec l'inventaire est signalé au journal ;
+ *  - station à inventaire CONFIRMÉ exhaustif (`inventoryConfirmedAt`) ou
+ *    CONTRÔLÉE sans plan (`lastCheckedAt`, aucun exemplaire) : rien n'est créé,
+ *    le conflit avec l'inventaire est signalé au journal ;
  *  - exemplaire issu de l'inventaire et jamais constaté : son implantation reste
  *    alignée sur l'inventaire uniquement tant qu'elle est vide (ou, une seule
  *    fois, à la reprise d'une base antérieure au registre) — une saisie
@@ -392,7 +393,12 @@ export const seedPlanQuartierInitialInventory = (lieux: Lieu[], report?: PlanQua
         if (!module) continue; // station inconnue du registre — ignorée, jamais inventée
         const data = module.data as PlanQuartierData;
         const legacy = legacyRun.has(data);
-        const controlledEmpty = !!data.lastCheckedAt && data.occurrences.length === 0;
+        // Aucune création automatique dans une station dont l'inventaire est confirmé
+        // exhaustif, ni dans une station vide déjà « contrôlée » (ancienne action) :
+        // le conflit est signalé, jamais résolu en silence. Prudence uniquement —
+        // `lastCheckedAt` n'établit jamais une absence physique.
+        const inventoryConfirmed = !!data.inventoryConfirmedAt;
+        const controlledEmpty = inventoryConfirmed || (!!data.lastCheckedAt && data.occurrences.length === 0);
 
         // Le terrain fait foi : dès qu'un exemplaire de ce modèle, non issu du
         // semis, porte un constat — ou qu'il y en a plus que l'inventaire n'en
@@ -444,7 +450,7 @@ export const seedPlanQuartierInitialInventory = (lieux: Lieu[], report?: PlanQua
             if (controlledEmpty) {
                 report?.conflicts.push({
                     id: `controlee-${spec.key}`, stationName: group.stationName, line: group.line,
-                    summary: `${group.stationName} (ligne ${group.line}) : station contrôlée sans plan de quartier, alors que l'inventaire connu en référence un — non ajouté, à vérifier sur le terrain.`,
+                    summary: `${group.stationName} (ligne ${group.line}) : inventaire confirmé ou station contrôlée sans ce plan de quartier, alors que l'inventaire connu en référence un — non ajouté, à vérifier sur le terrain.`,
                 });
                 continue;
             }

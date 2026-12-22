@@ -22,6 +22,7 @@ const isPendingDatModule = (module: AuditModule): boolean =>
     module.type === AuditModuleType.DAT && isDatCataloguePending(module.line);
 
 import { pdqSharedOwnerLine, pdqSharedStatusText } from './pdqSharedStations';
+import { emptyStationStatusText } from './pdqInventory';
 
 export enum ProgressStatus {
     NotStarted = 'NotStarted',
@@ -315,14 +316,15 @@ const getModuleProgressCounts = (module: AuditModule): { applicable: number; che
             // ne compte PAS comme vérifié tant qu'un agent terrain n'a pas
             // renseigné son statut réel. Seule la station sans aucun
             // exemplaire applicable, mais explicitement confirmée vide
-            // (`lastCheckedAt`), est à 100%.
+            // (inventaire confirmé, ou ancien « aucun élément trouvé »), est à 100% :
+            // progression des contrôles, jamais preuve d'exhaustivité.
             const data = module.data as PlanQuartierData;
             const relevant = data.occurrences.filter(o => o.status !== AdhesiveStatus.NotApplicable);
             if (relevant.length > 0) {
                 hasAuditableContent = true;
                 totalApplicableItems = relevant.length;
                 totalCheckedItems = relevant.filter(o => o.status !== AdhesiveStatus.NotChecked).length;
-            } else if (data.lastCheckedAt) {
+            } else if (data.lastCheckedAt || data.inventoryConfirmedAt) {
                 hasAuditableContent = true;
             }
             break;
@@ -382,7 +384,7 @@ export function getModuleProgress(module: AuditModule) {
         const pdq = module.data as PlanQuartierData;
         if (!pdq.occurrences.some(o => o.status !== AdhesiveStatus.NotApplicable)) {
             const owner = pdqSharedOwnerLine(module.line, pdq.stationName);
-            statusText = owner ? pdqSharedStatusText(owner) : pdq.lastCheckedAt ? 'Contrôlée — aucun plan de quartier' : 'Non renseigné';
+            statusText = owner ? pdqSharedStatusText(owner) : emptyStationStatusText(pdq);
         }
     }
 

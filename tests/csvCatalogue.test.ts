@@ -20,7 +20,8 @@ beforeAll(async () => {
     dat.adhesives.ad1 = AdhesiveStatus.Absent;
 });
 
-const HEADER = "Date de l'export,Date de Réalisation,Lieu,Type d'Audit,Ligne,Mode,Direction/Équipement/Accès,Élément,Statut,Repère,Description Adhésif,Localisation Adhésif,Photo Jointe,Note Photo,Commentaire";
+const HEADER_LEGACY = "Date de l'export,Date de Réalisation,Lieu,Type d'Audit,Ligne,Mode,Direction/Équipement/Accès,Élément,Statut,Repère,Description Adhésif,Localisation Adhésif,Photo Jointe,Note Photo,Commentaire";
+const HEADER = HEADER_LEGACY + ',Inventaire station'; // colonne finale ajoutée (exhaustivité PDQ)
 const lines = (content: string | null) => content!.split('\n');
 
 describe('buildExportCatalogue', () => {
@@ -51,8 +52,10 @@ describe('buildExportCatalogue', () => {
 });
 
 describe('CSV global', () => {
-    it('colonnes inchangées', () => {
-        expect(lines(buildLieuxCsvContent(lieux, references))[0]).toBe('﻿' + HEADER);
+    it('colonnes historiques inchangées, + colonne finale « Inventaire station »', () => {
+        const header = lines(buildLieuxCsvContent(lieux, references))[0];
+        expect(header).toBe('﻿' + HEADER);
+        expect(header.startsWith('﻿' + HEADER_LEGACY + ',')).toBe(true);
     });
 
     it('le libellé suit le catalogue IndexedDB (référence renommée)', () => {

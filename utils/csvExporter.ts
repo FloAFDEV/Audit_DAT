@@ -19,6 +19,7 @@ import { buildFullExportPayload, validateLieuxData } from './signageSerializer';
  * @returns The slugified string.
  */
 import { pdqSharedOwnerLine, pdqSharedStatusText } from './pdqSharedStations';
+import { inventoryLabel, emptyStationStatusText } from './pdqInventory';
 
 export const slugify = (text: string): string => {
     if (!text) return '';
@@ -291,6 +292,8 @@ interface CsvRow {
     'Photo Jointe': string;
     'Note Photo': string;
     'Commentaire': string;
+    /** Exhaustivité de l'inventaire PDQ de la station (colonne finale). */
+    'Inventaire station': string;
 }
 
 // =================================================================
@@ -445,6 +448,9 @@ export const buildLieuxCsvContent = (lieux: Lieu[], references: SignageReference
                     'Photo Jointe': '',
                     'Note Photo': '',
                     'Commentaire': '',
+                    'Inventaire station': module.type === AuditModuleType.PLAN_QUARTIER && !module.isFuture
+                        ? (pdqSharedOwnerLine(module.line, (module.data as PlanQuartierData).stationName) ? `Recensé sur la ligne ${pdqSharedOwnerLine(module.line, (module.data as PlanQuartierData).stationName)}` : inventoryLabel(module.data as PlanQuartierData))
+                        : '',
                 };
 
                 if (module.isFuture) {
@@ -643,7 +649,7 @@ export const buildLieuxCsvContent = (lieux: Lieu[], references: SignageReference
                             rows.push({
                                 ...baseRow,
                                 'Élément': module.name,
-                                'Statut': pdqSharedOwnerLine(module.line, data.stationName) ? pdqSharedStatusText(pdqSharedOwnerLine(module.line, data.stationName)!) : data.lastCheckedAt ? 'Contrôlée — aucun plan de quartier' : 'Non renseigné',
+                                'Statut': pdqSharedOwnerLine(module.line, data.stationName) ? pdqSharedStatusText(pdqSharedOwnerLine(module.line, data.stationName)!) : emptyStationStatusText(data),
                             });
                         }
                         for (const occ of data.occurrences || []) {
@@ -839,7 +845,7 @@ export const buildLieuxCsvContent = (lieux: Lieu[], references: SignageReference
         const headerKeys: (keyof CsvRow)[] = [
             'Date de l\'export', 'Date de Réalisation', 'Lieu', 'Type d\'Audit', 'Ligne', 'Mode',
             'Direction/Équipement/Accès', 'Élément', 'Statut', 'Repère', 'Description Adhésif',
-            'Localisation Adhésif', 'Photo Jointe', 'Note Photo', 'Commentaire',
+            'Localisation Adhésif', 'Photo Jointe', 'Note Photo', 'Commentaire', 'Inventaire station',
         ];
 
         const finalCsvRowsForStringify = buildGroupedCsvRows(rows, headerKeys);

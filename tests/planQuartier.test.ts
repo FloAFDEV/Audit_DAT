@@ -307,12 +307,13 @@ describe('store.ts — actions terrain Plans de quartier', () => {
         expect(occ.previousConstats![0].status).toBe(AdhesiveStatus.Absent);
     });
 
-    it('« Aucun élément trouvé » marque le module vérifié sans créer d\'occurrence fictive', async () => {
+    it('confirmer l\'inventaire exhaustif marque le module sans créer d\'occurrence fictive', async () => {
         await seedOneLieu();
-        await useAuditStore.getState().handlePlanQuartierMarkChecked();
+        await useAuditStore.getState().handlePlanQuartierConfirmInventory();
         const module = useAuditStore.getState().lieux[0].modules[0];
         const data = module.data as PlanQuartierData;
         expect(data.occurrences).toHaveLength(0);
+        expect(data.inventoryConfirmedAt).toBeDefined();
         expect(data.lastCheckedAt).toBeDefined();
     });
 });
