@@ -36,7 +36,7 @@ export const ROUTER_STORE_ACTIONS = [
     'handlePmrFloorAdhesivePhotoCapture', 'handlePmrFloorAdhesivePhotoNoteChange', 'handlePmrFloorAdhesivePhotoRotationChange',
     'handleAddPlanQuartierOccurrence', 'handleRemovePlanQuartierOccurrence', 'handlePlanQuartierOccurrenceStatusChange',
     'handlePlanQuartierOccurrenceCommentChange', 'handlePlanQuartierOccurrenceLocationChange', 'handlePlanQuartierMeasuredDimensionsChange',
-    'handlePlanQuartierNewConstat', 'handlePlanQuartierMarkChecked', 'handlePlanQuartierCommentChange',
+    'handlePlanQuartierNewConstat', 'handlePlanQuartierConfirmInventory', 'handlePlanQuartierReopenInventory', 'handlePlanQuartierCommentChange',
     'handleCognitivePictogramStatusChange', 'handleCognitivePictogramCommentChange', 'handleAddCognitivePictogramAccessPoint',
     'handleRemoveCognitivePictogramAccessPoint', 'handleUpdateCognitivePictogramAccessPointName',
     'handleSignaletiqueStatusChange', 'handleSignaletiqueCommentChange', 'handleSignaletiquePhotoChange',
@@ -246,7 +246,8 @@ const AppRouter: React.FC<AppRouterProps> = (props) => {
             onLocationChange={handlers.handlePlanQuartierOccurrenceLocationChange}
             onMeasuredDimensionsChange={handlers.handlePlanQuartierMeasuredDimensionsChange}
             onNewConstat={handlers.handlePlanQuartierNewConstat}
-            onMarkChecked={handlers.handlePlanQuartierMarkChecked}
+            onConfirmInventory={handlers.handlePlanQuartierConfirmInventory}
+            onReopenInventory={handlers.handlePlanQuartierReopenInventory}
             onCommentChange={handlers.handlePlanQuartierCommentChange}
             onReset={handlers.handleResetPlanQuartierRequest}
             onBack={() => handlers.selectModule(null)}

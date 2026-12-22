@@ -7,6 +7,7 @@ import { getInitialSignaletiqueData } from './data/signaletique_config';
 import { ADHESIVES, getEcaAdhesiveOccurrences, getEquipmentAdhesives, getDatAdhesivesForLine } from './data/adhesives';
 import { AUDIT_CATEGORIES } from './data/config';
 import { v4 as uuidv4 } from 'uuid';
+import { confirmInventory, reopenInventory } from './utils/pdqInventory';
 import { parseImportPayload, applyImportPayload } from './utils/signageSerializer';
 import { validateImportedLieux } from './utils/importValidation';
 import { migrateLegacyLocalStorageBackups, readBackupJson } from './utils/backups';
@@ -183,7 +184,8 @@ export interface AppState {
     handlePlanQuartierOccurrenceLocationChange: (occurrenceId: string, location: string) => Promise<void>;
     handlePlanQuartierMeasuredDimensionsChange: (occurrenceId: string, dimensions: SignageDimensions | undefined) => Promise<void>;
     handlePlanQuartierNewConstat: (occurrenceId: string) => Promise<void>;
-    handlePlanQuartierMarkChecked: () => Promise<void>;
+    handlePlanQuartierConfirmInventory: (note?: string) => Promise<void>;
+    handlePlanQuartierReopenInventory: () => Promise<void>;
     handlePlanQuartierCommentChange: (comment: string) => Promise<void>;
     handleResetPlanQuartier: () => Promise<void>;
 
@@ -1415,6 +1417,7 @@ const useAuditStore = create<AppState>((set, get) => {
     handleAddPlanQuartierOccurrence: async (input) => {
         const { selectedModuleId } = get();
         let created: PlanQuartierOccurrence | undefined;
+        let reopenedByAdd = false;
         await _updateLieu(lieu => {
             const module = lieu.modules.find(m => m.id === selectedModuleId) as AuditModule & { data: PlanQuartierData };
             if (!module) return;
@@ -1431,7 +1434,14 @@ const useAuditStore = create<AppState>((set, get) => {
             };
             module.data.occurrences.push(created);
             module.data.lastCheckedAt = now;
+            if (reopenInventory(module.data, now, 'occurrence-added')) reopenedByAdd = true;
         });
+        if (created && reopenedByAdd) {
+            await logEvent({
+                type: 'AUDIT_ITEM_UPDATED', entityType: 'planQuartierInventory', entityId: selectedModuleId ?? undefined,
+                summary: "Inventaire PDQ rouvert (exemplaire ajouté) — l'exhaustivité doit être reconfirmée",
+            });
+        }
         if (created) {
             await logEvent({
                 type: 'AUDIT_ITEM_ADDED', entityType: 'planQuartierOccurrence', entityId: created.id,
@@ -1447,6 +1457,7 @@ const useAuditStore = create<AppState>((set, get) => {
     // historique) ; corrige une erreur de saisie, jamais un objet réel.
     handleRemovePlanQuartierOccurrence: async (occurrenceId) => {
         const { selectedModuleId } = get();
+        let reopenedByRemove = false;
         await _updateLieu(lieu => {
             const module = lieu.modules.find(m => m.id === selectedModuleId) as AuditModule & { data: PlanQuartierData };
             if (!module) return;
@@ -1458,7 +1469,16 @@ const useAuditStore = create<AppState>((set, get) => {
                 throw new Error('Impossible de retirer cet élément : un constat a déjà été saisi (utilisez le statut Absent si l\'objet a disparu).');
             }
             module.data.occurrences = module.data.occurrences.filter(o => o.id !== occurrenceId);
+            // Un retrait remet en cause l'exhaustivité : réévaluation explicite requise.
+            // Aucun plan supprimé n'est restauré (les marqueurs du semis restent).
+            if (reopenInventory(module.data, new Date().toISOString(), 'occurrence-removed')) reopenedByRemove = true;
         });
+        if (reopenedByRemove) {
+            await logEvent({
+                type: 'AUDIT_ITEM_UPDATED', entityType: 'planQuartierInventory', entityId: selectedModuleId ?? undefined,
+                summary: "Inventaire PDQ rouvert (exemplaire retiré) — l'exhaustivité doit être reconfirmée",
+            });
+        }
     },
 
     handlePlanQuartierOccurrenceStatusChange: async (occurrenceId, status) => {
@@ -1519,14 +1539,38 @@ const useAuditStore = create<AppState>((set, get) => {
         });
     },
 
-    // « Aucun élément trouvé » — uniquement pertinent quand occurrences est
-    // vide : marque le module comme vérifié sans créer d'occurrence fictive.
-    handlePlanQuartierMarkChecked: async () => {
+    // Confirmation MÉTIER explicite de l'exhaustivité de l'inventaire de la
+    // station (jamais automatique) — distincte des constats individuels.
+    handlePlanQuartierConfirmInventory: async (note) => {
         const { selectedModuleId } = get();
+        let confirmed = false;
         await _updateLieu(lieu => {
             const module = lieu.modules.find(m => m.id === selectedModuleId) as AuditModule & { data: PlanQuartierData };
-            if (module) module.data.lastCheckedAt = new Date().toISOString();
+            if (!module || module.data.inventoryConfirmedAt) return;
+            confirmInventory(module.data, new Date().toISOString(), note);
+            confirmed = true;
         });
+        if (confirmed) {
+            await logEvent({
+                type: 'AUDIT_ITEM_UPDATED', entityType: 'planQuartierInventory', entityId: selectedModuleId ?? undefined,
+                summary: 'Inventaire PDQ confirmé exhaustif',
+            });
+        }
+    },
+
+    handlePlanQuartierReopenInventory: async () => {
+        const { selectedModuleId } = get();
+        let reopened = false;
+        await _updateLieu(lieu => {
+            const module = lieu.modules.find(m => m.id === selectedModuleId) as AuditModule & { data: PlanQuartierData };
+            if (module) reopened = reopenInventory(module.data, new Date().toISOString(), 'manual');
+        });
+        if (reopened) {
+            await logEvent({
+                type: 'AUDIT_ITEM_UPDATED', entityType: 'planQuartierInventory', entityId: selectedModuleId ?? undefined,
+                summary: 'Inventaire PDQ rouvert manuellement',
+            });
+        }
     },
 
     handlePlanQuartierCommentChange: async (comment) => {
@@ -1555,6 +1599,7 @@ const useAuditStore = create<AppState>((set, get) => {
         currentData.occurrences = [];
         currentData.comment = '';
         delete currentData.lastCheckedAt;
+        reopenInventory(currentData, new Date().toISOString(), 'reset'); // confirmation consignée à l'historique
 
         await db.lieux.put(lieuToUpdate);
         // Seule la station réinitialisée est remplacée (B1 : jamais un

@@ -447,6 +447,23 @@ export interface PlanQuartierData {
      *  correction d'inventaire déjà appliquée. Absent = module jamais traité
      *  par le semis versionné (base antérieure). */
     seedMarkers?: string[];
+    /** Confirmation MÉTIER EXPLICITE que l'inventaire des plans de la station est
+     *  exhaustif (indépendante des constats et de `lastCheckedAt`). Absent =
+     *  inventaire partiel : l'absence d'un modèle en base ne prouve jamais son
+     *  absence physique. Jamais posée automatiquement (ni migration, ni semis,
+     *  ni import d'une ancienne sauvegarde). */
+    inventoryConfirmedAt?: string; // ISO
+    inventoryNote?: string;
+    /** Confirmations successivement levées (ajout/retrait d'un exemplaire,
+     *  réouverture manuelle, réinitialisation) — jamais effacé. */
+    inventoryHistory?: PlanQuartierInventoryReopening[];
+}
+
+export interface PlanQuartierInventoryReopening {
+    confirmedAt: string;  // ISO — confirmation levée
+    reopenedAt: string;   // ISO
+    reason: 'occurrence-added' | 'occurrence-removed' | 'manual' | 'reset';
+    note?: string;
 }
 
 // =================================================================

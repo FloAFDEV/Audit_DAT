@@ -83,7 +83,9 @@ describe('Visibilité : toutes les stations ont un module Plans de quartier', ()
         }
         const checked = pdqModule(lieux, 'Bellefontaine', 'A');
         (checked.data as PlanQuartierData).lastCheckedAt = new Date().toISOString();
-        expect(getModuleProgress(checked).statusText).toBe('Contrôlée — aucun plan de quartier');
+        // Ancienne action « aucun élément trouvé » : conservée, mais jamais promue en inventaire exhaustif.
+        expect(getModuleProgress(checked).statusText).toBe('Contrôlée — inventaire non confirmé');
+        expect((checked.data as PlanQuartierData).inventoryConfirmedAt).toBeUndefined();
         expect(getModuleProgress(checked).percentage).toBe(100);
         // Une station avec exemplaires n'est jamais « Non renseigné ».
         expect(getModuleProgress(pdqModule(lieux, 'Bagatelle', 'A')).statusText).not.toBe('Non renseigné');
